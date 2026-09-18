@@ -296,6 +296,14 @@ front** and smooth them — EMA or Savitzky-Golay, with zoom smoothed in **log s
 so zooming in and out are symmetric. Per-frame bounding boxes without smoothing
 produce visible jitter on every frame.
 
+*As built:* the EMA is run **forwards and then backwards**, which cancels the lag a
+single pass introduces — a one-way filter leaves the camera permanently trailing the
+family it is following. Computing the whole path up front is what makes this possible
+at all: a zero-phase filter needs to see the future as well as the past. Events are
+weighted 4× against mere presence, decaying over three years, so the camera favours
+what is happening over where people merely are. Frames with nobody on the map hold the
+previous framing rather than cutting away.
+
 Outliers outside the frame get an arrow at the frame edge rather than forcing a
 zoom-out.
 
@@ -532,6 +540,8 @@ hours. To be measured, not assumed.
 | Accepting auto-filled coordinates silently | provenance columns and `--strict-coords` make unverified data visible and excludable |
 | Pre-generating a full tile pyramid per era | which extents the film visits is decided by the camera, so tiles are rendered on demand and snapped to a pyramid instead; nothing is rendered that the camera never reaches |
 | Drawing period borders at every zoom | at village scale they disagree with the coastline and mean little; they fade out below 6° instead (§4.7) |
+| Animating in projected metres via pyproj | the cached tiles are already equirectangular, so the film animates in plain longitude/latitude with the cos(latitude) correction folded into the camera's extents. Same result, one fewer moving part, and no per-frame reprojection either way |
+| Setting an axes aspect ratio in the renderer | `imshow` resets the axes aspect to `'equal'`, which letterboxes the map into a band. The correction belongs in the camera extents, and the image artists pass `aspect='auto'` |
 
 ---
 
@@ -546,8 +556,8 @@ hours. To be measured, not assumed.
 2. **Basemap eras** — `basemap.py`, raster cache, era switching, borders on the
    stills. **Done.** 17 eras cached (35 MB) covering 1570–2026; stills carry period
    borders and an era label; polities are named on the map.
-3. **Motion** — `timeline.py`, `trajectory.py`, `camera.py`; first full MP4, no
-   balloons.
+3. **Motion** — `timeline.py`, `trajectory.py`, `camera.py`, `render.py`; first full
+   MP4, no balloons. **Done.** 1824 frames at 25 fps; ~0.25 s per frame.
 4. **Annotation** — balloons, collision avoidance, kinship edges, overlays.
 5. **Polish** — colour and mark encoding, titles, credits, output settings.
 6. **Later, separately** — promote `grampsread/`, verified by `.tex` diff.

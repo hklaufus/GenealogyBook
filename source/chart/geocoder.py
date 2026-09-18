@@ -33,6 +33,14 @@ c_inheriting_place_types: set = {
     gramps_db.c_place_type_number,
     gramps_db.c_place_type_farm}
 
+# Gramps records a cemetery as a custom type, so it carries no enum value to match on
+# and has to be recognised by name. It belongs with the types above: a cemetery is a
+# spot inside a settlement, it inherits its position from that settlement, and asking a
+# geocoder for one by name is both unnecessary and a good way to get a confident wrong
+# answer. Compared lowercased against the custom type string.
+c_inheriting_place_type_names: set = {
+    'cemetery', 'begraafplaats', 'kerkhof', 'churchyard', 'graveyard'}
+
 # Distance beyond which a result is suspicious, given that this tree is concentrated
 # in north-west Europe
 c_distance_warning_km: float = 200.0
@@ -237,7 +245,10 @@ class PlaceGeocoder:
         # A building or a farm takes its position from the settlement around it. Asking
         # a geocoder for it by name wastes a request and turns a non-problem into a
         # failure; fixing the parent fixes this place too.
-        if (v_place['place_type'] in c_inheriting_place_types) and (len(v_parent_name) > 0):
+        v_inherits_by_type = (v_place['place_type'] in c_inheriting_place_types
+                              or v_type_name.strip().lower() in c_inheriting_place_type_names)
+
+        if v_inherits_by_type and (len(v_parent_name) > 0):
             v_result['status'] = c_status_inherits
             v_result['notes'] = (f'a {v_type_name.lower()} takes its position from "{v_parent_name}"; '
                                  f'no separate coordinate is needed')

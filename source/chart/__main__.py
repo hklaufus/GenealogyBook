@@ -46,6 +46,17 @@ def parse_arguments(p_arguments: list = None):
     v_parser.add_argument('--include-unreferenced', action='store_true',
                           help='with --report: also geocode places that no event refers to')
 
+    v_parser.add_argument('--animate', action='store_true',
+                          help='render the animation to an MP4')
+    v_parser.add_argument('--fps', type=int, default=25, help='frames per second (default: 25)')
+    v_parser.add_argument('--frames-per-year', type=int, default=4,
+                          help='frames per year of history (default: 4)')
+    v_parser.add_argument('--from-year', type=int, default=None, help='start the film at this year')
+    v_parser.add_argument('--to-year', type=int, default=None, help='end the film at this year')
+    v_parser.add_argument('--smoothing-years', type=float, default=6.0,
+                          help='camera smoothing time constant, in years (default: 6)')
+    v_parser.add_argument('--out', default='chart.mp4', help='output filename (default: chart.mp4)')
+
     v_parser.add_argument('--preview', default=None, metavar='YEAR[,YEAR...]',
                           help='render a still frame for each year instead of an animation')
     v_parser.add_argument('--no-borders', action='store_true',
@@ -199,6 +210,40 @@ def main(p_arguments: list = None) -> int:
             print(f'data spans : {v_first_year} .. {v_last_year}')
             print(f'eras ready : {", ".join(str(v_era) for v_era in v_eras)}')
 
+        if v_arguments.animate:
+            from . import camera as camera_module
+            from . import render as render_module
+            from . import timeline as timeline_module
+            from . import trajectory as trajectory_module
+
+            v_timeline = timeline_module.Timeline(
+                p_fact_table=v_fact_table,
+                p_frames_per_year=v_arguments.frames_per_year,
+                p_frames_per_second=v_arguments.fps,
+                p_from_year=v_arguments.from_year,
+                p_to_year=v_arguments.to_year)
+
+            v_trajectories = trajectory_module.TrajectorySet(p_fact_table=v_fact_table, p_cohort=v_cohort)
+
+            v_aspect = render_module.c_figure_size_inches[0] / render_module.c_figure_size_inches[1]
+            v_camera = camera_module.Camera(
+                p_timeline=v_timeline, p_trajectory_set=v_trajectories,
+                p_aspect=v_aspect, p_smoothing_years=v_arguments.smoothing_years)
+
+            v_library = basemap_module.EraLibrary(v_configuration.__basemap_path__)
+            v_rasters = basemap_module.RasterCache(v_library)
+
+            v_path = render_module.render_animation(
+                p_timeline=v_timeline, p_camera=v_camera, p_trajectory_set=v_trajectories,
+                p_raster_cache=v_rasters, p_output_path=v_configuration.__chart_path__,
+                p_filename=v_arguments.out)
+
+            print('')
+            print('=== Animation ===')
+            print(f'file     : {v_path}')
+            print(f'frames   : {len(v_timeline)} at {v_timeline.get_frames_per_second()} fps')
+            print(f'duration : {v_timeline.get_duration_seconds():.0f} seconds')
+
         if v_arguments.preview is not None:
             from . import preview as preview_module
 
@@ -214,7 +259,8 @@ def main(p_arguments: list = None) -> int:
                 p_output_path=v_configuration.__chart_path__,
                 p_era_library=v_library)
 
-        if (not v_arguments.report) and (v_arguments.preview is None) and (not v_arguments.prefetch_eras):
+        if (not v_arguments.report) and (v_arguments.preview is None) \
+                and (not v_arguments.prefetch_eras) and (not v_arguments.animate):
             logging.info('Nothing to do. Use --report or --preview. See --help.')
 
     finally:
