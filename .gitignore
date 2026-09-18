@@ -18,3 +18,4 @@ source/*.log
 .claude/settings.local.json
 out/
 __pycache__/
+cache/

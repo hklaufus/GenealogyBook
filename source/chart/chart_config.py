@@ -19,6 +19,7 @@ class ChartConfig:
     __database_path__: str = '../db/sqlite.db'
     __chart_path__: str = '../out/'
     __geocache_path__: str = '../config/geocache.csv'
+    __basemap_path__: str = '../cache/basemaps/'
     __scope__: str = 'ancestors+siblings'
     __max_generations__: int = 0  # 0 = unlimited
 
@@ -72,6 +73,7 @@ class ChartConfig:
         self.__database_path__ = self.__get_config_value(v_dom, 'DatabasePath', self.__database_path__)
         self.__chart_path__ = self.__get_config_value(v_dom, 'ChartPath', self.__chart_path__)
         self.__geocache_path__ = self.__get_config_value(v_dom, 'GeoCachePath', self.__geocache_path__)
+        self.__basemap_path__ = self.__get_config_value(v_dom, 'BasemapPath', self.__basemap_path__)
         self.__scope__ = self.__get_config_value(v_dom, 'ChartScope', self.__scope__)
 
         v_max_generations = self.__get_config_value(v_dom, 'MaxGenerations', str(self.__max_generations__))

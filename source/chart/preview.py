@@ -26,6 +26,7 @@ c_figure_size_inches: tuple = (12.0, 7.5)
 c_figure_dots_per_inch: int = 110
 
 c_label_limit: int = 8
+c_polity_label_limit: int = 6
 
 c_category_colours: dict = {
     extract.c_category_vital: '#1f6feb',
@@ -116,17 +117,20 @@ def is_inside(p_row: dict, p_extent: list) -> bool:
             and (p_extent[2] <= p_row['latitude'] <= p_extent[3]))
 
 
-def render_still(p_year: int, p_fact_table, p_cohort, p_output_path: str, p_window: int = c_window_years) -> str | None:
+def render_still(p_year: int, p_fact_table, p_cohort, p_output_path: str,
+                 p_era_library=None, p_window: int = c_window_years) -> str | None:
     """
     Draws one diagnostic frame.
 
-    This is not the film: no era borders, no camera smoothing, no balloons. It exists
-    to answer one question early - do the places and dates land where they should?
+    This is not the film: no camera smoothing, no balloons, no motion. It exists to
+    answer two questions early - do the places and dates land where they should, and
+    do the period borders line up with them?
 
     :param p_year:
     :param p_fact_table: FactTable
     :param p_cohort: Cohort
     :param p_output_path:
+    :param p_era_library: an EraLibrary for period borders, or None for none
     :param p_window:
     :return: the file written, or None when there was nothing to draw
     """
@@ -147,8 +151,21 @@ def render_still(p_year: int, p_fact_table, p_cohort, p_output_path: str, p_wind
     v_axes.add_feature(cfeature.LAND.with_scale('10m'), facecolor='#f6f3ee')
     v_axes.add_feature(cfeature.LAKES.with_scale('10m'), facecolor='#dfe9f3', alpha=0.8)
     v_axes.add_feature(cfeature.RIVERS.with_scale('10m'), edgecolor='#b9cbdd', linewidth=0.4)
-    v_axes.add_feature(cfeature.BORDERS.with_scale('10m'), edgecolor='#9aa4ae', linewidth=0.4)
     v_axes.coastlines(resolution='10m', color='#8d99a4', linewidth=0.5)
+
+    # Period borders rather than today's. Held at the nearest preceding snapshot, never
+    # interpolated, and labelled on the frame so the map does not overclaim.
+    v_era = 0
+    if p_era_library is not None:
+        v_era = p_era_library.draw_borders(v_axes, p_year, p_extent=v_extent)
+
+        for v_name, v_point in p_era_library.get_visible_polities(p_year, v_extent, p_limit=c_polity_label_limit):
+            v_axes.annotate(
+                v_name.upper(),
+                xy=(v_point.x, v_point.y),
+                xycoords=ccrs.PlateCarree()._as_mpl_transform(v_axes),
+                fontsize=7, color='#8a7867', alpha=0.9,
+                ha='center', va='center', annotation_clip=True, zorder=3)
 
     # Imprecise coordinates first, as soft blobs underneath the precise points, so the
     # map never implies more accuracy than the data has
@@ -231,7 +248,11 @@ def render_still(p_year: int, p_fact_table, p_cohort, p_output_path: str, p_wind
     if v_off_frame > 0:
         v_subtitle = v_subtitle + f'  ·  {v_off_frame} outside the frame'
 
-    v_axes.set_title(f'{p_year}  ±{p_window} years\n{v_subtitle}', fontsize=13, loc='left', pad=10)
+    v_heading = f'{p_year}  ±{p_window} years'
+    if v_era > 0:
+        v_heading = v_heading + f'   ·   borders as of {v_era}'
+
+    v_axes.set_title(f'{v_heading}\n{v_subtitle}', fontsize=13, loc='left', pad=10)
     v_axes.legend(loc='lower left', fontsize=8, framealpha=0.85)
 
     v_path = str(Path(p_output_path).joinpath(f'preview_{p_year}.png'))
@@ -243,7 +264,7 @@ def render_still(p_year: int, p_fact_table, p_cohort, p_output_path: str, p_wind
     return v_path
 
 
-def render_stills(p_years: list, p_fact_table, p_cohort, p_output_path: str) -> list:
+def render_stills(p_years: list, p_fact_table, p_cohort, p_output_path: str, p_era_library=None) -> list:
     """
     Draws one frame per requested year.
 
@@ -251,13 +272,14 @@ def render_stills(p_years: list, p_fact_table, p_cohort, p_output_path: str) -> 
     :param p_fact_table: FactTable
     :param p_cohort: Cohort
     :param p_output_path:
+    :param p_era_library: an EraLibrary for period borders, or None
     :return: list of files written
     """
 
     v_written = []
 
     for v_year in p_years:
-        v_path = render_still(v_year, p_fact_table, p_cohort, p_output_path)
+        v_path = render_still(v_year, p_fact_table, p_cohort, p_output_path, p_era_library=p_era_library)
         if v_path is not None:
             v_written.append(v_path)
 

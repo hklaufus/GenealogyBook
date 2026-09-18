@@ -7,6 +7,7 @@ from pathlib import Path
 
 import language
 
+from . import basemap as basemap_module
 from . import chart_config
 from . import cohort as cohort_module
 from . import extract
@@ -47,6 +48,10 @@ def parse_arguments(p_arguments: list = None):
 
     v_parser.add_argument('--preview', default=None, metavar='YEAR[,YEAR...]',
                           help='render a still frame for each year instead of an animation')
+    v_parser.add_argument('--no-borders', action='store_true',
+                          help='leave the period borders off the map')
+    v_parser.add_argument('--prefetch-eras', action='store_true',
+                          help='download and simplify every border era the data spans, then stop')
 
     v_parser.add_argument('--strict-coords', action='store_true',
                           help='use only coordinates from Gramps or verified worksheet rows')
@@ -183,17 +188,33 @@ def main(p_arguments: list = None) -> int:
             v_fact_table.write_csv(v_fact_path)
             print(f'\nFact table written to {v_fact_path}')
 
+        if v_arguments.prefetch_eras:
+            v_first_year, v_last_year = v_fact_table.get_year_range()
+            v_library = basemap_module.EraLibrary(v_configuration.__basemap_path__)
+            v_eras = v_library.prefetch(list(range(v_first_year, v_last_year + 1, 10)) + [v_last_year])
+
+            print('')
+            print('=== Border eras ===')
+            print(f'cache      : {v_configuration.__basemap_path__}')
+            print(f'data spans : {v_first_year} .. {v_last_year}')
+            print(f'eras ready : {", ".join(str(v_era) for v_era in v_eras)}')
+
         if v_arguments.preview is not None:
             from . import preview as preview_module
+
+            v_library = None
+            if not v_arguments.no_borders:
+                v_library = basemap_module.EraLibrary(v_configuration.__basemap_path__)
 
             v_years = [int(v_item.strip()) for v_item in v_arguments.preview.split(',') if len(v_item.strip()) > 0]
             preview_module.render_stills(
                 p_years=v_years,
                 p_fact_table=v_fact_table,
                 p_cohort=v_cohort,
-                p_output_path=v_configuration.__chart_path__)
+                p_output_path=v_configuration.__chart_path__,
+                p_era_library=v_library)
 
-        if (not v_arguments.report) and (v_arguments.preview is None):
+        if (not v_arguments.report) and (v_arguments.preview is None) and (not v_arguments.prefetch_eras):
             logging.info('Nothing to do. Use --report or --preview. See --help.')
 
     finally:

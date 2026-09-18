@@ -1,7 +1,7 @@
 # GenealogyChart — Design Report
 
-**Status:** design, not implemented
-**Date:** 2026-09-17
+**Status:** milestones 1 and 2 implemented; 3 onwards still design
+**Date:** 2026-09-17, updated 2026-09-18
 **Scope:** an animated map of the places in the start person's ancestor tree, with
 life events ballooned at the right place and the right time, a camera that zooms to
 follow the family, and period-correct geopolitical borders.
@@ -301,7 +301,33 @@ zoom-out.
 
 ### 4.7 `basemap.py` — geography and era borders
 
-See §5.
+Built in milestone 2. Three parts:
+
+**`EraLibrary`** — downloads each era's GeoJSON once into `cache/basemaps/`, repairs
+invalid rings with `buffer(0)`, simplifies at 0.02° and caches the result as WKB. The
+tolerance is part of the cache filename, so changing it cannot silently reuse geometry
+simplified for a different one. An `ATTRIBUTION.txt` naming the source and its GPL-3.0
+licence is written into the cache directory on first use.
+
+**Border rendering** — each border is drawn twice: a wide, very faint halo beneath a
+thin line. That reads as a soft edge without any image filtering, which is the honest
+way to draw boundaries this uncertain. Line weight and dash pattern come from the
+dataset's own `BORDERPRECISION` field (1 approximate, 2 moderate, 3 settled in law),
+so the map shows how sure it is.
+
+**`RasterCache`** — renders an era-and-tile to a PNG with no axes or margins, so the
+image maps exactly onto its geographic extent. A camera view is snapped to a pyramid
+of extent widths (each half the one above) and aligned to a grid of that size, with a
+1.6× margin so the camera can pan inside one tile. Measured: 4.75 s for a first
+render, 0.000 s thereafter, and a 0.4° pan reuses the same tile. Over ~1830 frames
+that is the difference between a handful of renders and about two and a half hours.
+
+**Zoom fade (added during milestone 2, not in the original design).** These outlines
+were drawn for global and continental maps. Zoomed to a province they visibly disagree
+with the Natural Earth coastline — a border running through the IJsselmeer, for
+instance — and a national boundary means little at village scale anyway. Borders
+therefore fade linearly from full strength at 6° of width to nothing at 1°, rather
+than asserting a precision the data does not have.
 
 ### 4.8 `render.py` — frames to MP4
 
@@ -504,19 +530,22 @@ hours. To be measured, not assumed.
 | Writing coordinates back into Gramps | the chart stays strictly read-only on the database; the worksheet keeps the user as the one who commits a coordinate |
 | Offline GeoNames dump | considered as the geocoding source; weaker on the 6 streets, 2 cemeteries and 1 building, and needs per-country downloads. Nominatim chosen instead |
 | Accepting auto-filled coordinates silently | provenance columns and `--strict-coords` make unverified data visible and excludable |
+| Pre-generating a full tile pyramid per era | which extents the film visits is decided by the camera, so tiles are rendered on demand and snapped to a pyramid instead; nothing is rendered that the camera never reaches |
+| Drawing period borders at every zoom | at village scale they disagree with the coastline and mean little; they fade out below 6° instead (§4.7) |
 
 ---
 
 ## 9. Milestones
 
-1. **Coverage, autofill and stills** — `cohort.py`, `extract.py`, `geo.py`,
+1. **Coverage, autofill and stills** *(done)* — `cohort.py`, `extract.py`, `geo.py`,
    `--report` (including the Nominatim autofill of §4.10) and `--preview`. Produces
    the marked `geocache.csv` worksheet and still frames at chosen years. This also
    hands the user the verification pass they can work through in parallel with
    milestones 2–3. If the stills look right, the rest is camera smoothing and
    patience.
-2. **Basemap eras** — `basemap.py`, raster pyramid, era switching, borders on the
-   stills.
+2. **Basemap eras** — `basemap.py`, raster cache, era switching, borders on the
+   stills. **Done.** 17 eras cached (35 MB) covering 1570–2026; stills carry period
+   borders and an era label; polities are named on the map.
 3. **Motion** — `timeline.py`, `trajectory.py`, `camera.py`; first full MP4, no
    balloons.
 4. **Annotation** — balloons, collision avoidance, kinship edges, overlays.
