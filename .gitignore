@@ -16,3 +16,5 @@ source/*.xml
 source/query_*
 source/*.log
 .claude/settings.local.json
+out/
+__pycache__/

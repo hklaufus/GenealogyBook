@@ -1,0 +1,206 @@
+import argparse
+import logging
+import sqlite3
+import sys
+
+from pathlib import Path
+
+import language
+
+from . import chart_config
+from . import cohort as cohort_module
+from . import extract
+from . import geo
+from . import geocoder as geocoder_module
+from . import report as report_module
+
+c_geocoder_cache_name: str = 'nominatim_cache.json'
+c_fact_table_name: str = 'facts.csv'
+
+
+def parse_arguments(p_arguments: list = None):
+    """
+    :param p_arguments:
+    :return: argparse.Namespace
+    """
+
+    v_parser = argparse.ArgumentParser(
+        prog='python -m chart',
+        description='GenealogyChart - an animated map of the places in the start person\'s ancestor tree. '
+                    'Reads the Gramps database; never writes to it.')
+
+    v_parser.add_argument('--config', default='../config/config.xml',
+                          help='configuration file (default: ../config/config.xml)')
+    v_parser.add_argument('--start-person', default=None,
+                          help='Gramps ID of the start person, overriding <StartPersonId>')
+    v_parser.add_argument('--scope', default=None, choices=sorted(chart_config.ChartConfig.c_valid_scopes),
+                          help='who to include, overriding <ChartScope>')
+    v_parser.add_argument('--max-generations', type=int, default=None,
+                          help='stop after this many generations (0 = unlimited)')
+
+    v_parser.add_argument('--report', action='store_true',
+                          help='print the coverage report and update the coordinate worksheet')
+    v_parser.add_argument('--no-geocode', action='store_true',
+                          help='with --report: do not contact the geocoder, list the gaps only')
+    v_parser.add_argument('--include-unreferenced', action='store_true',
+                          help='with --report: also geocode places that no event refers to')
+
+    v_parser.add_argument('--preview', default=None, metavar='YEAR[,YEAR...]',
+                          help='render a still frame for each year instead of an animation')
+
+    v_parser.add_argument('--strict-coords', action='store_true',
+                          help='use only coordinates from Gramps or verified worksheet rows')
+    v_parser.add_argument('--verbose', action='store_true', help='log debug messages')
+
+    return v_parser.parse_args(p_arguments)
+
+
+def open_database(p_path: str):
+    """
+    Opens the Gramps database read-only, so the chart cannot corrupt it.
+
+    :param p_path:
+    :return: sqlite3.Cursor
+    """
+
+    v_file = Path(p_path)
+    if not v_file.exists():
+        logging.warning(f'Database "{v_file}" does not exist. Current working directory: {Path.cwd()}')
+        sys.exit('Aborting programme')
+
+    v_connection = sqlite3.connect(f'file:{p_path}?mode=ro', uri=True)
+
+    return v_connection, v_connection.cursor()
+
+
+def build_pipeline(p_configuration, p_cursor, p_strict_coords: bool = False):
+    """
+    Runs the read-only half of the pipeline: places, cohort, facts.
+
+    :param p_configuration: ChartConfig
+    :param p_cursor:
+    :param p_strict_coords: ignore auto-filled coordinates that were never checked
+    :return: (PlaceIndex, Cohort, FactTable)
+    """
+
+    from . import gramps_cache
+
+    v_place_index = geo.PlaceIndex(p_cursor, p_geocache_path=p_configuration.__geocache_path__)
+    logging.info(f'Read {len(v_place_index)} places')
+
+    if p_strict_coords:
+        v_dropped = v_place_index.drop_unverified_geocache()
+        logging.info(f'--strict-coords: ignoring {v_dropped} unverified auto-filled coordinates')
+
+    v_start_person_handle = cohort_module.get_start_person_handle(p_configuration.__start_person_id__, p_cursor)
+    if v_start_person_handle is None:
+        logging.warning(f'No person with Gramps ID "{p_configuration.__start_person_id__}" in the database')
+        sys.exit('Aborting programme')
+
+    v_cache = gramps_cache.GrampsCache(p_cursor)
+
+    v_cohort = cohort_module.Cohort(
+        p_start_person_handle=v_start_person_handle,
+        p_cache=v_cache,
+        p_scope=p_configuration.__scope__,
+        p_max_generations=p_configuration.__max_generations__)
+
+    v_fact_table = extract.FactTable(p_cohort=v_cohort, p_cache=v_cache, p_place_index=v_place_index)
+
+    return v_place_index, v_cohort, v_fact_table
+
+
+def main(p_arguments: list = None) -> int:
+    """
+    :param p_arguments:
+    :return: int, the process exit code
+    """
+
+    v_arguments = parse_arguments(p_arguments)
+
+    logging.basicConfig(format='%(module)s:%(funcName)s:%(levelname)s:%(message)s',
+                        level=logging.DEBUG if v_arguments.verbose else logging.INFO)
+
+    v_configuration = chart_config.ChartConfig(v_arguments.config)
+
+    if v_arguments.start_person is not None:
+        v_configuration.__start_person_id__ = v_arguments.start_person
+    if v_arguments.scope is not None:
+        v_configuration.__scope__ = v_arguments.scope
+    if v_arguments.max_generations is not None:
+        v_configuration.__max_generations__ = v_arguments.max_generations
+
+    language.set_language(v_configuration.__language__)
+
+    v_connection, v_cursor = open_database(v_configuration.__database_path__)
+
+    try:
+        v_place_index, v_cohort, v_fact_table = build_pipeline(
+            v_configuration, v_cursor, p_strict_coords=v_arguments.strict_coords)
+
+        if v_arguments.report:
+            v_report = report_module.CoverageReport(
+                p_cursor=v_cursor, p_place_index=v_place_index,
+                p_cohort=v_cohort, p_fact_table=v_fact_table)
+            v_report.print_report()
+
+            v_place_geocoder = None
+            if not v_arguments.no_geocode:
+                v_cache_path = str(Path(v_configuration.__chart_path__).joinpath(c_geocoder_cache_name))
+                v_place_geocoder = geocoder_module.PlaceGeocoder(
+                    p_geocoder=geocoder_module.NominatimGeocoder(v_cache_path),
+                    p_place_index=v_place_index)
+
+            v_statistics = v_report.write_geocache(
+                p_path=v_configuration.__geocache_path__,
+                p_geocoder=v_place_geocoder,
+                p_include_unreferenced=v_arguments.include_unreferenced)
+
+            print('')
+            print('=== Coordinate worksheet ===')
+            print(f'file                            : {v_configuration.__geocache_path__}')
+            print(f'rows                            : {v_statistics["total"]}')
+            print(f'  kept (checked by hand)        : {v_statistics["kept"]}')
+            print(f'  geocoded now                  : {v_statistics["geocoded"]}')
+            print(f'    passed every check (OK)     : {v_statistics["ok"]}')
+            print(f'    needs checking (CHECK)      : {v_statistics["check"]}')
+            print(f'    inherits from a parent      : {v_statistics["inherits"]}')
+            print(f'    needs you (FAILED)          : {v_statistics["failed"]}')
+            print(f'dated events unlocked if accepted: {v_statistics["unlocked"]}')
+            if v_statistics['geocoded'] > 0:
+                print('')
+                print('Check the rows, then copy the coordinates into Gramps. Mark a row you have')
+                print('checked in the "checked" column; regenerating never overwrites those.')
+
+                # The coverage above was measured before the worksheet was filled, so
+                # show what the chart can draw now that it has been.
+                v_place_index.read_geocache(v_configuration.__geocache_path__)
+                v_fact_table = extract.FactTable(
+                    p_cohort=v_cohort, p_cache=v_cohort.__cache__, p_place_index=v_place_index)
+                v_report.print_coverage(p_title='Coverage after autofill', p_fact_table=v_fact_table)
+
+            v_fact_path = str(Path(v_configuration.__chart_path__).joinpath(c_fact_table_name))
+            v_fact_table.write_csv(v_fact_path)
+            print(f'\nFact table written to {v_fact_path}')
+
+        if v_arguments.preview is not None:
+            from . import preview as preview_module
+
+            v_years = [int(v_item.strip()) for v_item in v_arguments.preview.split(',') if len(v_item.strip()) > 0]
+            preview_module.render_stills(
+                p_years=v_years,
+                p_fact_table=v_fact_table,
+                p_cohort=v_cohort,
+                p_output_path=v_configuration.__chart_path__)
+
+        if (not v_arguments.report) and (v_arguments.preview is None):
+            logging.info('Nothing to do. Use --report or --preview. See --help.')
+
+    finally:
+        v_connection.close()
+
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

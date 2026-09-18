@@ -1,0 +1,526 @@
+# GenealogyChart — Design Report
+
+**Status:** design, not implemented
+**Date:** 2026-09-17
+**Scope:** an animated map of the places in the start person's ancestor tree, with
+life events ballooned at the right place and the right time, a camera that zooms to
+follow the family, and period-correct geopolitical borders.
+
+---
+
+## 1. Summary
+
+GenealogyChart is a second application on top of the Gramps reading layer that
+already powers GenealogyBook. It reads the same `db/sqlite.db` and the same
+`config/config.xml`, and produces an MP4 instead of a LaTeX book.
+
+The design rests on one structural decision: **do not animate the database,
+animate a table.** A single extraction pass flattens Gramps into a tidy DataFrame
+of timed, located facts. Everything downstream — trajectories, camera, rendering —
+operates on that table with pandas and matplotlib, never touching SQLite. That
+keeps the render loop fast, makes the pipeline iterable in seconds, and confines
+all Gramps schema knowledge to one module.
+
+Four decisions were settled in discussion before this report (§8 records the
+alternatives that were rejected):
+
+| Decision | Chosen |
+|---|---|
+| Code location | new `source/chart/` subpackage in this repo |
+| Population | ancestors + siblings, as the book uses |
+| Camera | continuous zoom, EMA-smoothed in log space |
+| Rendering | pre-rendered basemap raster pyramid per era, plain matplotlib axes |
+| Privacy | honour the Gramps `private` flag (§7.3) |
+| Missing coordinates | `--report` auto-fills them via Nominatim, clearly marked for manual verification (§4.10) |
+
+---
+
+## 2. What the data supports
+
+Measured against `db/sqlite.db` on 2026-09-17.
+
+| Metric | Value |
+|---|---|
+| persons / families / events / places | 923 / 310 / 2032 / 513 |
+| events carrying a year | 1793 |
+| date range | **1570 – 2026** (456 years) |
+| places with lat/long | 183 of 513, as decimal-degree **strings** |
+| dated events resolving to coordinates | **967 (54%)** |
+| … of which direct | 774 |
+| … of which inherited from an enclosing place | 193 |
+| dated events with a place but no coordinate in its chain | 314 |
+| dated events with no place at all | 512 |
+| place hierarchy depth | 0–5 levels (`enclosed_by`) |
+
+Roughly a thousand placeable moments across four and a half centuries — enough for
+a compelling film, but the sparseness is real and it is a **data** problem, not a
+code problem. Inheriting coordinates from enclosing places only buys 193 extra
+events, so that is not the fix; the fix is filling coordinates in Gramps.
+
+Two incidental findings from reading the existing code:
+
+- `place.Place` walks `enclosed_by` with a fresh `SELECT` per level and nothing is
+  cached. Tolerable for the book; for the chart, every event needs its place chain
+  resolved, so this must be cached or bulk-loaded.
+- `__private__` is decoded on every object but is never used to filter anything.
+  438 persons have no death event. This matters if the video leaves the family
+  (§7.3).
+
+---
+
+## 3. Where the code lives
+
+### Decision: one repo, new `source/chart/` subpackage
+
+```
+source/
+├── person.py, place.py, event.py, date.py, ...   (untouched)
+├── gen_book.py, person_chapter.py, ahnentafel_chapter.py, latex.py
+└── chart/
+    ├── __main__.py
+    ├── cohort.py
+    ├── extract.py
+    ├── geo.py
+    ├── trajectory.py
+    ├── timeline.py
+    ├── camera.py
+    ├── basemap.py
+    └── render.py
+```
+
+Run as `cd source && python -m chart`.
+
+Because the working directory is already `source/`, the existing bare-import
+convention (`import person`) keeps working from inside the subpackage with no
+changes at all to the book pipeline. Given that there is no test suite, not
+touching a working PDF generator is worth a great deal.
+
+### Deliberately deferred: promoting the shared layer
+
+Later, the 15 data-model modules (`person`, `family`, `event`, `place`, `media`,
+`note`, `tag`, the `*_ref` helpers, `date`, `type`, `place_name`, `styled_text`,
+`gramps_db`, `language`) should move into a `grampsread/` package, leaving
+`genbook/` and `genchart/` as two applications on top, run from the repo root:
+
+```
+GenealogyBook/
+├── grampsread/     shared Gramps 6.0 reading layer
+├── genbook/        LaTeX book generator
+├── genchart/       animated map
+├── config/  db/  book/  out/
+```
+
+That also removes the `cwd == source/` constraint and fixes the
+`support_functions.get_country_*` bug where `cow.txt` is read from the working
+directory but lives in `config/`.
+
+**Regression net for that refactor: a `.tex` golden-file diff.** The move is meant
+to be purely mechanical, and the generator already emits a large precise artefact —
+`book/MyBook.tex` plus 913 files in `book/chapters/`, covering dates, translations,
+LaTeX escaping, TikZ timelines and media selection. So use it as the fixture:
+
+1. Before touching anything, run `cd source && python main.py` and copy `book/`
+   aside.
+2. Do the refactor.
+3. Run it again and `diff -r` the two chapter trees.
+4. Byte-identical output proves the move changed nothing observable. A single
+   differing `I9999.tex` points straight at the person and the section.
+
+This proves behaviour is unchanged, not that it was ever correct — it is a
+refactoring net, not a correctness test.
+
+Three caveats, from checking the pipeline for nondeterminism:
+
+- `person_chapter.py:1241` and `:1252` call `datetime.date.today()` to bound the
+  timeline of persons with no death date, so **output depends on the current date**.
+  Take both snapshots on the same day, or those persons will show spurious diffs.
+- `gramps_db.get_tag_dictionary()` builds a dict from a query with no `ORDER BY` —
+  stable in practice for an unchanged database file, but not guaranteed.
+- Diff the `.tex` files only; figure PNGs may carry varying metadata.
+
+**Running it without clobbering `book/`:** `<Exclude>` is currently empty, so
+nothing is protected from regeneration and a bare `python main.py` will overwrite
+any hand-edited chapter. `Book.__init__` accepts `p_config_file` (default
+`../config/config.xml`), so a config copy with `<BookPath>` and `<ChapterPath>`
+pointing at a scratch directory gives a clean-room run — but `main.py` calls
+`gen_book.Book()` with no argument, so this needs a two-line driver or a CLI flag.
+
+A separate repository was rejected: it would duplicate or submodule precisely the
+layer that breaks when Gramps changes its schema, as the 5.x→6.0 move from pickled
+tuples to JSON did.
+
+---
+
+## 4. Pipeline
+
+### 4.1 `cohort.py` — who is in the film
+
+Generalises `ahnentafel_chapter.__create_generation_list__`: direct ancestors of the
+start person plus their siblings, carrying the generation index and preserving the
+pedigree-collapse deduplication (keep the occurrence closest to the subject).
+Optionally extends forward to descendants so the film can run to the present.
+
+Config: `<ChartScope>`, `<MaxGenerations>`.
+
+### 4.2 `extract.py` — Gramps → tidy table
+
+The only module that touches the data-model layer. For each person in the cohort,
+collect their own events plus family events where they hold a partner role, reusing
+`Person.get_events()` and the `gramps_db.c_*_events_set` groupings that already
+decide which section an event belongs to in the book.
+
+One row per fact:
+
+```
+person_handle, gramps_id, name, generation, branch,
+event_type, role, date_start, date_end, date_precision,
+place_handle, place_name, lat, lon, coord_level
+```
+
+Reads are wrapped in a handle-keyed cache; the `place` table is bulk-loaded into a
+dict up front (all 513 rows read in milliseconds, versus thousands of recursive
+queries). The resulting frame is cached to disk so downstream iteration never
+re-reads the database.
+
+### 4.3 `geo.py` — coordinates and their precision
+
+- Parse Gramps lat/long **strings**: decimal degrees today, but handle DMS
+  (`52°5′N`) since Gramps permits it.
+- Inherit a coordinate from the nearest enclosing place that has one, and **record
+  which level supplied it** (`coord_level`: street / city / region / country).
+- Precision drives the mark: a country-level coordinate must not be drawn as a
+  pinpoint, but as a soft blob sized to its uncertainty. Drawing an inherited
+  country centroid as a sharp dot would be a lie about the data.
+- `config/geocache.csv` — hand-editable overrides, so coordinates can be fixed
+  without editing Gramps, and with no network dependency at render time. This is
+  also the file `--report` auto-fills (§4.10).
+- Deterministic hash-based jitter so co-located events do not stack into one dot.
+
+### 4.10 Coordinate autofill — part of `--report`
+
+`--report` does not merely list the gaps; it **fills them and marks them**, writing
+`config/geocache.csv` as a review worksheet that the user checks and transfers back into
+Gramps by hand. Gramps itself is never written to — the chart only ever reads it.
+
+**Source:** OpenStreetMap Nominatim, queried at no more than 1 request/second per
+its usage policy, with a descriptive `User-Agent`. Only place-name strings leave the
+machine (`"Voorbeelddorp, Voorbeeldprovincie, Nederland"`) — never person names, dates or
+IDs. Responses are cached on disk, so re-running `--report` re-queries nothing.
+
+**Query strategy** — build the query from the place's `enclosed_by` chain, then fall
+back by dropping levels, recording which level succeeded:
+
+| Attempt | Query for `P9999` |
+|---|---|
+| 1. full chain | `Voorbeeldfeld, Voorbeeldland, Preußen, Deutschland` |
+| 2. own name + country | `Voorbeeldfeld, Deutschland` |
+| 3. bare name | `Voorbeeldfeld` |
+
+A match at level 2 or 3 means a historical or vanished parent (Preußen, Danzig) and
+is flagged for review, not silently accepted.
+
+**Automatic plausibility checks** — each produces a note, and any note sets the row
+to `CHECK` rather than `OK`:
+
+1. **Country mismatch** — the country Nominatim returns is compared with the country
+   in the Gramps chain, through an endonym alias table (`Nederland`/`Netherlands`,
+   `Deutschland`/`Germany`, `Oostenrijk`/`Austria`/`Österreich`, …).
+2. **Distance sanity** — distance to the nearest place that already has a verified
+   coordinate; beyond ~200 km, flag it.
+3. **Reduced query** — matched only after dropping hierarchy levels (above).
+4. **Coarse type** — `Country`, `State`, `Province`, `Region`, `County`,
+   `Department`, `District` get a centroid, not a location. Flagged so they render
+   as blobs (§4.3) and are never mistaken for pinpoints.
+5. **Competing candidates** — more than one result returned; the first was taken.
+6. **Low OSM importance** — below ~0.25, the match is weak.
+
+**Worksheet columns** — provenance is explicit, so nothing auto-filled can be
+mistaken for something the user entered:
+
+```
+gramps_id; place_name; place_type; full_label;
+dated_events; all_events;          <- why this row is worth your time
+latitude; longitude;
+status;                            <- OK | CHECK | FAILED
+confidence; matched_name; matched_kind; query_used;
+km_to_nearest_known; notes;        <- the evidence behind the status
+source;                            <- always "nominatim-auto"
+checked                            <- empty; the user fills this in
+```
+
+The file carries a header comment naming the source, the ODbL licence, and the fact
+that the coordinates are unverified. Rows are ordered by dated-event count, so the
+highest-value checks come first.
+
+**Idempotency (important).** `--report` **merges**, never overwrites. Any row whose
+`checked` column is non-empty, or whose lat/lon differs from what the geocoder
+returned, is treated as human-authored and left exactly alone. Only blank and
+previously-unflagged rows are refreshed. Without this, one re-run would destroy an
+afternoon of manual verification.
+
+**How the chart uses unverified coordinates.** By default it uses them, so the map
+is useful immediately, but marks them as unverified precision and states the count
+in the report. `--strict-coords` restricts the chart to coordinates from Gramps plus
+rows with `checked` filled in, for when the film is final.
+
+### 4.4 `trajectory.py` — where each person is, over time
+
+A life becomes a piecewise-constant location: the person sits at their birth place
+until their next located event, then moves. Gaps are filled forward from the last
+known place and backward from birth.
+
+Each change of location becomes a **migration arc**, drawn as a curve that grows
+over a second or two. This is what turns blinking dots into a story of movement.
+
+### 4.5 `timeline.py` — the global clock
+
+- Range: earliest to latest dated event in the cohort (1570–2026 today).
+- Year-only dates snap to mid-year. Ranges and spans (`modifier` 4 and 5, already
+  handled in `date.Date`) distribute across their span rather than snapping.
+- At 4 frames per year, 456 years is ~1830 frames ≈ 73 s at 25 fps.
+  `frames_per_year` is the knob trading film length against smoothness.
+
+### 4.6 `camera.py` — the zoom
+
+This is the subtle part, and where naive implementations look bad.
+
+Per timestep:
+
+1. Collect active locations, weighted by temporal proximity to the current moment.
+2. Take a **percentile-clipped** bounding box (5th–95th), so a single distant
+   emigrant does not yank the view out to a world map.
+3. Pad it; enforce a minimum extent (~50 km) and the figure's aspect ratio.
+
+Then, critically: compute the centre and zoom series **for the entire timeline up
+front** and smooth them — EMA or Savitzky-Golay, with zoom smoothed in **log space**
+so zooming in and out are symmetric. Per-frame bounding boxes without smoothing
+produce visible jitter on every frame.
+
+Outliers outside the frame get an arrow at the frame edge rather than forcing a
+zoom-out.
+
+### 4.7 `basemap.py` — geography and era borders
+
+See §5.
+
+### 4.8 `render.py` — frames to MP4
+
+**Do not use cartopy per frame.** Cartopy reprojects and redraws its features
+whenever the axes extent changes; with a continuously moving camera that is the
+entire frame cost, on every frame, and matplotlib blitting cannot help because the
+extent is what changes.
+
+Instead:
+
+1. Per border era, pre-render the basemap **once** with cartopy into a projected
+   raster — a small pyramid of 3–4 zoom levels (world / continent / region / local)
+   at roughly 4000 px, cached to disk.
+2. Project every event coordinate once, with `pyproj`.
+3. Animate on **ordinary matplotlib axes in projected metres**: `imshow` the raster,
+   move the camera with `set_xlim`/`set_ylim`, and swap-and-crossfade raster levels
+   when the camera crosses a scale threshold.
+
+Panning and zooming then cost almost nothing and are perfectly smooth. Output via
+`FuncAnimation` and the `ffmpeg` writer.
+
+**Balloons.** Annotation boxes with leader lines, appearing slightly before their
+date and fading out after. Each label picks its position from 8 candidate offsets
+around its point by least crowding. Concurrent balloons are capped (~6), prioritised
+by closeness to the start person, with the rest queued — otherwise a plague year
+becomes a wall of text.
+
+**Kinship edges.** A fading line from the parents' marriage place to the child's
+birth place. Without this the result is a dot map; with it, it is a genealogy. This
+is the single highest-value visual element beyond the dots themselves.
+
+**Overlays.** Year readout, border-era label, generation legend, optionally a side
+panel listing currently living persons.
+
+Colour and mark encoding (generation ramp, branch, precision) to be settled when
+`render.py` is written, against the `dataviz` guidance rather than invented ad hoc.
+
+### 4.9 `__main__.py` — CLI
+
+```
+--config PATH          default ../config/config.xml
+--start-person ID      default <StartPersonId>
+--from-year / --to-year
+--fps / --frames-per-year
+--out PATH             chart.mp4
+--preview YEAR[,YEAR]  render still frames only, no animation
+--report               coverage table + autofill config/geocache.csv (§4.10)
+--report --no-geocode  coverage table only, no network access
+--strict-coords        ignore unverified auto-filled coordinates
+```
+
+`--preview` and `--report` matter more than they look: they make the whole pipeline
+iterable in seconds instead of minutes.
+
+---
+
+## 5. Historical borders
+
+The least reliable part of the project, and worth being honest about on screen.
+
+### Available data
+
+| Source | Coverage | Licence | Verdict |
+|---|---|---|---|
+| [aourednik/historical-basemaps](https://github.com/aourednik/historical-basemaps) | world, 21 snapshots 1500–2010 | GPL-3.0 | **chosen** |
+| [CShapes 2.0](https://journals.sagepub.com/doi/full/10.1177/00220027211013563) | 1886–2019, rigorous | free, academic | too late to help |
+| [Euratlas](https://www.euratlas.net/history/europe/gis.html) | one detailed map per century, 1–2000 AD | **commercial** | best quality, paid |
+| Natural Earth | modern borders; all-era physical geography | public domain | already used via `cfeature` |
+
+Snapshots available in our range: **1500, 1530, 1600, 1650, 1700, 1715, 1783, 1800,
+1815, 1878, 1880, 1900, 1914, 1920, 1930, 1938, 1945, 1960, 1994, 2000, 2010.**
+The largest gap is 1715→1783 (68 years). Before 1500 and after 2010 the ends are
+clamped.
+
+### Handling
+
+- `basemap.boundaries_for(year)` returns the nearest **preceding** snapshot and holds
+  it constant until the next one. **No polygon morphing** — interpolating between
+  1715 and 1783 would invent history.
+- Show the era on screen ("borders as of 1715") so the film does not overclaim.
+- Crossfade only the boundary layer at era changes, over ~0.5 s.
+- Draw borders as translucent, slightly blurred lines rather than crisp ones. The
+  dataset's own README recommends this, warns that it is work in progress, and notes
+  that national boundaries only become meaningful in Europe after the Peace of
+  Westphalia (1648) — directly relevant, since a Central European lineage sits in the
+  Holy Roman Empire, the messiest region on the map.
+- Physical layers (land, ocean, rivers, lakes) come from Natural Earth and never
+  change; at this scale that is accurate for all eras.
+- Parse, simplify (`shapely.simplify`) and reproject each era once, cached.
+- Attribute the dataset in the credits. It is GPL-3.0; for a family video this is
+  immaterial, but it matters if the film is published.
+
+---
+
+## 6. Environment
+
+Verified present on this machine:
+
+| | |
+|---|---|
+| cartopy | 0.25.0 |
+| matplotlib | 3.10.8 |
+| shapely | 2.1.2 |
+| pyproj | 3.7.2 |
+| pandas / numpy | 2.3.3 / 2.4.6 |
+| Pillow | 12.3.0 |
+| ffmpeg | `/usr/bin/ffmpeg` |
+| matplotlib writers | pillow, ffmpeg, ffmpeg_file, html |
+
+`geopandas` and `fiona` are **missing but not needed**: GeoJSON reads fine with
+`json` + `shapely.geometry.shape`, and cartopy's `add_geometries` draws it.
+
+---
+
+## 7. Risks and open questions
+
+### 7.1 Coordinate coverage — addressed by autofill
+
+The headline 54% overstates the problem. Measured on 2026-09-17:
+
+- **169** places have no coordinate anywhere in their `enclosed_by` chain.
+- Of those, only **83 are referenced by any event** — and those 83 account for
+  **all 314** of the missing dated events. The other 86 are unreferenced and can
+  wait.
+- The top five alone account for 158 of the 314 events.
+
+- By type: 31 Village, 13 Town, 12 Unknown, 6 City, 6 Street, 4 Municipality,
+  4 Country, 2 Cemetery, and one each of Building, Province, State, District,
+  Hamlet.
+
+So this is 83 ordinary, well-identified north-west European settlements carrying
+full administrative context — close to the easiest possible geocoding problem.
+`--report` fills them automatically and marks them for checking (§4.10), which
+turns a long manual chore into a verification pass ordered by value.
+
+Residual risk is not coverage but **silent wrong answers**: the Unknown-type places
+and the historical names (`Danzig`, `Voorbeeldfeld, Voorbeeldland, Preußen`, placeholder names)
+are where a geocoder guesses confidently and wrongly. That is what the plausibility
+checks and the `checked` column exist for, and why the chart can be forced to
+`--strict-coords` before the film is considered final.
+
+### 7.2 Camera tuning
+
+Continuous zoom is the right look but needs iteration on smoothing window,
+percentile clip and minimum extent. `--preview` exists for exactly this. If tuning
+proves frustrating, the staged-zoom fallback (world → continent → country →
+province with eased transitions) remains available and is more legible, if less
+cinematic.
+
+### 7.3 Privacy — decided: honour the Gramps `private` flag
+
+**Decision (2026-09-17): the chart excludes anything flagged private in Gramps.**
+Chosen because the flag is already the natural place to express this and is easy to
+set per person in the Gramps UI — no second mechanism to keep in sync, and the
+decision lives with the data rather than in config.
+
+Implementation notes:
+
+- `cohort.py` drops persons with `__private__` set. A private person is removed
+  **without breaking the pedigree walk**: their ancestors are still traversed, so
+  excluding a living parent does not silently delete that whole branch of the tree.
+- `extract.py` drops events and places with `__private__` set, independently of the
+  person, so a single sensitive event can be hidden without hiding the person.
+- This is a mechanism for the user to apply, not a filter that hides anything by
+  itself.
+- A private person still contributes their *structural* position (they remain a link
+  between generations) but emits no dot, no balloon and no name.
+- The `--report` output states how many persons, events and places were suppressed,
+  so a mis-set flag is visible rather than silent.
+
+Deliberately **not** doing: a `<PrivacyCutoff>` year, or suppressing the 438 persons
+who have no death event. Both were considered and rejected as blunter than the flag.
+
+### 7.4 Border accuracy
+
+Coarse and contested for early modern Central Europe. Mitigated by honest rendering
+(§5) rather than solved.
+
+### 7.5 Render time
+
+~1830 frames. With the pre-rendered raster approach the per-frame cost is dominated
+by the point and label artists, so a full render should land in minutes rather than
+hours. To be measured, not assumed.
+
+---
+
+## 8. Rejected alternatives
+
+| Rejected | Why |
+|---|---|
+| Separate repository | duplicates or submodules the layer that breaks on Gramps schema changes |
+| Full repo restructure first | touches every import and risks a working PDF pipeline before the chart has proven itself; deferred, not abandoned, with a `.tex` diff as its net |
+| `source/chart_*.py` flat modules | the flat namespace is already 24 modules |
+| Direct ancestors only | fewer dots, but loses the texture siblings give |
+| All 923 persons | becomes a cloud rather than a lineage |
+| Staged / fixed-extent camera | kept as fallback; continuous zoom preferred |
+| Cartopy per frame | reprojects features on every extent change; defeats blitting |
+| Interpolating borders between eras | would invent history |
+| Geocoding at render time | network dependency in the render loop; geocoding happens once in `--report`, cached to `geocache.csv` (§4.10) |
+| Writing coordinates back into Gramps | the chart stays strictly read-only on the database; the worksheet keeps the user as the one who commits a coordinate |
+| Offline GeoNames dump | considered as the geocoding source; weaker on the 6 streets, 2 cemeteries and 1 building, and needs per-country downloads. Nominatim chosen instead |
+| Accepting auto-filled coordinates silently | provenance columns and `--strict-coords` make unverified data visible and excludable |
+
+---
+
+## 9. Milestones
+
+1. **Coverage, autofill and stills** — `cohort.py`, `extract.py`, `geo.py`,
+   `--report` (including the Nominatim autofill of §4.10) and `--preview`. Produces
+   the marked `geocache.csv` worksheet and still frames at chosen years. This also
+   hands the user the verification pass they can work through in parallel with
+   milestones 2–3. If the stills look right, the rest is camera smoothing and
+   patience.
+2. **Basemap eras** — `basemap.py`, raster pyramid, era switching, borders on the
+   stills.
+3. **Motion** — `timeline.py`, `trajectory.py`, `camera.py`; first full MP4, no
+   balloons.
+4. **Annotation** — balloons, collision avoidance, kinship edges, overlays.
+5. **Polish** — colour and mark encoding, titles, credits, output settings.
+6. **Later, separately** — promote `grampsread/`, verified by `.tex` diff.
+
+Milestone 1 is deliberately small and de-risks the rest.
