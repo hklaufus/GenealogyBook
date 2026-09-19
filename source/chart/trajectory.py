@@ -151,6 +151,8 @@ class TrajectorySet:
                     'latitude': v_row['latitude'],
                     'longitude': v_row['longitude'],
                     'category': v_row['event_category'],
+                    'event_type': v_row['event_type'],
+                    'person_name': v_row['name'],
                     'generation': v_row['generation'],
                     'person_handle': v_row['person_handle'],
                     'label': v_row['label']})

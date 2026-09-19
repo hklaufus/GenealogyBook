@@ -191,6 +191,14 @@ re-reads the database.
 - Precision drives the mark: a country-level coordinate must not be drawn as a
   pinpoint, but as a soft blob sized to its uncertainty. Drawing an inherited
   country centroid as a sharp dot would be a lie about the data.
+- **A country resolves to its centroid, not to its capital** (decided 2026-09-19).
+  Using the capital was considered: it avoids the cases where a centroid lands in
+  empty terrain. It was rejected because
+  a record naming only a country does not support placing anyone in its capital; a centroid says "somewhere in this
+  country", which is what the record actually supports. The other centroids are
+  already sensible.
+  It affects 4 of 940 placed facts either way. The real fix for those events is a
+  more precise place in Gramps.
 - `config/geocache.csv` — hand-editable overrides, so coordinates can be fixed
   without editing Gramps, and with no network dependency at render time. This is
   also the file `--report` auto-fills (§4.10).

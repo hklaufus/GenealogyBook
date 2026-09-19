@@ -59,8 +59,6 @@ def parse_arguments(p_arguments: list = None):
     v_parser.add_argument('--smoothing-years', type=float, default=6.0,
                           help='camera smoothing time constant, in years (default: 6)')
     v_parser.add_argument('--out', default='chart.mp4', help='output filename (default: chart.mp4)')
-    v_parser.add_argument('--no-balloons', action='store_true',
-                          help='leave the event labels off the film')
     v_parser.add_argument('--no-kinship', action='store_true',
                           help='leave the descent lines off the film')
     v_parser.add_argument('--resolution', default='720p', choices=('720p', '1080p', '1440p'),
@@ -258,14 +256,6 @@ def main(p_arguments: list = None) -> int:
             v_rasters = basemap_module.RasterCache(
                 v_library, p_terrain=v_terrain, p_draw_borders=v_arguments.borders)
 
-            v_schedule = None
-            if not v_arguments.no_balloons:
-                from . import balloon as balloon_module
-
-                v_schedule = balloon_module.BalloonSchedule(
-                    p_events=v_trajectories.get_events(
-                        p_categories={extract.c_category_vital, extract.c_category_family}))
-
             v_kinship = None
             if not v_arguments.no_kinship:
                 v_kinship = extract.build_kinship_edges(
@@ -297,7 +287,7 @@ def main(p_arguments: list = None) -> int:
                 p_timeline=v_timeline, p_camera=v_camera, p_trajectory_set=v_trajectories,
                 p_raster_cache=v_rasters, p_output_path=v_configuration.__chart_path__,
                 p_filename=v_arguments.out,
-                p_balloon_schedule=v_schedule, p_kinship_edges=v_kinship,
+                p_kinship_edges=v_kinship,
                 p_title=v_title, p_subtitle=v_subtitle, p_city_index=v_city_index,
                 p_dots_per_inch=v_dots_per_inch,
                 p_bitrate=v_arguments.bitrate or v_default_bitrate)
@@ -307,9 +297,6 @@ def main(p_arguments: list = None) -> int:
             print(f'file     : {v_path}')
             print(f'frames   : {len(v_timeline)} at {v_timeline.get_frames_per_second()} fps')
             print(f'duration : {v_timeline.get_duration_seconds():.0f} seconds')
-            if v_schedule is not None:
-                print(f'labels   : {len(v_schedule)} shown, '
-                      f'{v_schedule.get_dropped_count()} events left unlabelled (slots busy)')
             if v_kinship is not None:
                 print(f'descent  : {len(v_kinship)} lines from a parent\'s birthplace to a child\'s')
 

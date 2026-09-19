@@ -290,12 +290,9 @@ class CoverageReport:
         if not v_file.exists():
             return {}
 
-        with open(v_file, newline='', encoding='utf-8') as v_handle:
-            v_lines = [v_line for v_line in v_handle if not v_line.startswith('#')]
-
         v_rows = {}
-        for v_row in csv.DictReader(v_lines, delimiter=geo.c_geocache_delimiter):
-            if v_row.get('gramps_id'):
+        for v_row in geo.read_delimited_rows(v_file):
+            if (v_row.get('gramps_id') or '').strip() and not geo.is_comment_line(v_row['gramps_id']):
                 v_rows[v_row['gramps_id']] = {v_field: (v_row.get(v_field) or '') for v_field in geo.c_geocache_fields}
 
         return v_rows

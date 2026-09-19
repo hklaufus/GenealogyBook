@@ -17,6 +17,7 @@ from matplotlib.collections import LineCollection
 
 from . import balloon as balloon_module
 from . import palette
+from . import signs
 
 
 c_figure_size_inches: tuple = (12.8, 7.2)   # 16:9
@@ -71,13 +72,21 @@ c_kinship_draw_years: float = 2.0
 c_kinship_fade_years: float = 3.0
 c_kinship_alpha: float = 0.6
 
-c_balloon_font_size: float = 8.5
-c_balloon_text_colour: str = palette.c_label_ink
-c_balloon_face_colour: str = palette.c_label_face
-c_balloon_leader_colour: str = palette.c_ink_muted
+# A person's name stays beside them for as long as they are on the map. Reading a
+# name takes a second or two, and at this film's pace an event lasts a fraction of
+# one, so a name that appeared only when something happened could never be read - which
+# is what the first version did.
+c_name_font_size: float = 7.8
+c_name_offset_points: tuple = (7.0, 3.0)
+c_name_pool: int = 46
+c_name_alpha: float = 0.92
 
-# A label must be at least this much inside the frame to be worth drawing at all
-c_balloon_minimum_visible: float = 0.92
+# The genealogical sign sits on the event itself and is sized to be read at a glance
+c_sign_font_size: float = 15.0
+c_sign_pool: int = 28
+c_sign_offset_points: tuple = (0.0, 9.0)
+
+c_label_ink: str = palette.c_label_ink
 
 # Built from the achromatic ramp in palette.py rather than a stock colormap: the
 # stock ones either run too light to read on this surface or carry a hue that
@@ -194,11 +203,11 @@ class Animator:
     __tile_extent__: list = None
     __tile_window__: tuple = None
 
-    __balloon_schedule__ = None
-    __balloon_artists__: list = None
-    __balloon_offsets__: dict = None
     __kinship_edges__: list = None
     __kinship_lines__ = None
+
+    __name_labels__: list = None
+    __sign_labels__: list = None
 
     __city_index__ = None
     __city_scatter__ = None
@@ -214,7 +223,7 @@ class Animator:
     __last_log_time__: float = 0.0
 
     def __init__(self, p_timeline, p_camera, p_trajectory_set, p_raster_cache, p_aspect: float,
-                 p_balloon_schedule=None, p_kinship_edges: list = None,
+                 p_kinship_edges: list = None,
                  p_title: str = '', p_subtitle: str = '', p_city_index=None,
                  p_dots_per_inch: int = c_figure_dots_per_inch, p_bitrate: int = c_bitrate):
         self.__timeline__ = p_timeline
@@ -222,9 +231,7 @@ class Animator:
         self.__trajectories__ = p_trajectory_set
         self.__raster_cache__ = p_raster_cache
         self.__aspect__ = p_aspect
-        self.__balloon_schedule__ = p_balloon_schedule
         self.__kinship_edges__ = p_kinship_edges if p_kinship_edges is not None else []
-        self.__balloon_offsets__ = {}
         self.__title__ = p_title
         self.__subtitle__ = p_subtitle
         self.__city_index__ = p_city_index
@@ -326,23 +333,27 @@ class Animator:
         self.__status_text__ = self.__figure__.text(
             0.018, 0.028, '', fontsize=9, color=c_muted_colour, ha='left', va='bottom')
 
-        # One annotation per balloon slot, created once and reused. The schedule assigns
-        # each event to a slot for its whole lifetime, so a slot's text changes only when
-        # one balloon has finished fading and the next has not yet appeared.
-        self.__balloon_artists__ = []
-        v_slots = balloon_module.c_maximum_concurrent if self.__balloon_schedule__ is not None else 0
+        # A name for every person who can be fitted, and a sign for every event that
+        # is currently ringing. Both pools are created once and reused.
+        self.__name_labels__ = [
+            self.__axes__.annotate(
+                '', xy=(0.0, 0.0), xytext=c_name_offset_points, textcoords='offset points',
+                fontsize=c_name_font_size, color=c_label_ink,
+                ha='left', va='center', annotation_clip=True, zorder=7,
+                path_effects=[patheffects.withStroke(linewidth=2.4, foreground=c_halo_colour)])
+            for _ in range(c_name_pool)]
+        for v_label in self.__name_labels__:
+            v_label.set_visible(False)
 
-        for _ in range(v_slots):
-            v_annotation = self.__axes__.annotate(
-                '', xy=(0.0, 0.0), xytext=(0.0, 0.0), textcoords='offset points',
-                fontsize=c_balloon_font_size, color=c_balloon_text_colour,
-                ha='center', va='center', annotation_clip=True, zorder=8,
-                bbox={'boxstyle': 'round,pad=0.30', 'facecolor': c_balloon_face_colour,
-                      'edgecolor': 'none', 'alpha': 0.82},
-                arrowprops={'arrowstyle': '-', 'linewidth': 0.6,
-                            'color': c_balloon_leader_colour, 'shrinkA': 0.0, 'shrinkB': 3.0})
-            v_annotation.set_visible(False)
-            self.__balloon_artists__.append(v_annotation)
+        self.__sign_labels__ = [
+            self.__axes__.annotate(
+                '', xy=(0.0, 0.0), xytext=c_sign_offset_points, textcoords='offset points',
+                fontsize=c_sign_font_size, ha='center', va='center',
+                annotation_clip=True, zorder=9,
+                path_effects=[patheffects.withStroke(linewidth=3.0, foreground=c_halo_colour)])
+            for _ in range(c_sign_pool)]
+        for v_label in self.__sign_labels__:
+            v_label.set_visible(False)
 
         self.__build_legend__()
         self.__build_title__()
@@ -569,7 +580,8 @@ class Animator:
         self.__set_events__(v_moment)
         self.__set_kinship__(v_moment)
         self.__set_migrations__(v_moment)
-        self.__set_balloons__(v_moment, v_positions)
+        self.__set_names__(v_positions, v_moment)
+        self.__set_signs__(v_moment)
 
         self.__year_text__.set_text(self.__timeline__.get_year_label(p_frame))
         # The era label belongs to the borders. With borders off there is no era on
@@ -588,7 +600,113 @@ class Animator:
                  self.__kinship_lines__, self.__kinship_casing__,
                  self.__city_scatter__, self.__year_text__, self.__era_text__,
                  self.__status_text__)
-                + tuple(self.__balloon_artists__) + tuple(self.__city_labels__))
+                + tuple(self.__city_labels__)
+                + tuple(self.__name_labels__) + tuple(self.__sign_labels__))
+
+    def __set_names__(self, p_positions: list, p_moment: float) -> None:
+        """
+        Puts a name beside every person there is room for.
+
+        Placement is a fixed offset rather than a search, so a name never hops from one
+        side of its dot to the other as the camera moves. Where two names would collide
+        the later one is dropped: a readable subset beats an unreadable pile, and the
+        people something is happening to are offered a place first.
+
+        :param p_positions: the people currently drawn
+        :param p_moment:
+        :return: None
+        """
+
+        for v_label in self.__name_labels__:
+            v_label.set_visible(False)
+
+        if len(p_positions) == 0:
+            return
+
+        v_busy = {v_event['person_handle']
+                  for v_event, v_freshness in self.__trajectories__.get_recent_events(
+                      p_moment, signs.get_total_window_years(self.__timeline__))}
+
+        v_extent = self.__axes__.get_xlim() + self.__axes__.get_ylim()
+        v_centre_x = (v_extent[0] + v_extent[1]) / 2.0
+        v_centre_y = (v_extent[2] + v_extent[3]) / 2.0
+
+        v_ordered = sorted(
+            p_positions,
+            key=lambda v_position: (v_position['person_handle'] not in v_busy,
+                                    abs(v_position['longitude'] - v_centre_x)
+                                    + abs(v_position['latitude'] - v_centre_y)))
+
+        v_transform = self.__axes__.transData
+        v_box = self.__axes__.get_window_extent()
+        v_axes_box = (v_box.x0, v_box.y0, v_box.x1, v_box.y1)
+        v_scale = self.__figure__.dpi / 72.0
+
+        v_placed = []
+        v_index = 0
+
+        for v_position in v_ordered:
+            if v_index >= len(self.__name_labels__):
+                break
+
+            v_anchor = v_transform.transform((v_position['longitude'], v_position['latitude']))
+
+            v_width, v_height = balloon_module.estimate_box(v_position['name'], c_name_font_size)
+            v_width = v_width * v_scale
+            v_height = v_height * v_scale
+
+            v_left = v_anchor[0] + c_name_offset_points[0] * v_scale
+            v_bottom = v_anchor[1] + c_name_offset_points[1] * v_scale - v_height / 2.0
+            v_rectangle = (v_left, v_bottom, v_left + v_width, v_bottom + v_height)
+
+            if balloon_module.get_overlap_area(v_rectangle, v_axes_box) < 0.98 * v_width * v_height:
+                continue
+
+            if any(balloon_module.get_overlap_area(v_rectangle, v_other) > 0.0 for v_other in v_placed):
+                continue
+
+            v_placed.append(v_rectangle)
+
+            v_label = self.__name_labels__[v_index]
+            v_label.set_text(v_position['name'])
+            v_label.xy = (v_position['longitude'], v_position['latitude'])
+            v_label.set_alpha(c_name_alpha)
+            v_label.set_visible(True)
+            v_index = v_index + 1
+
+    def __set_signs__(self, p_moment: float) -> None:
+        """
+        Marks each event with its genealogical sign.
+
+        :param p_moment:
+        :return: None
+        """
+
+        for v_label in self.__sign_labels__:
+            v_label.set_visible(False)
+
+        v_window = signs.get_total_window_years(self.__timeline__)
+        v_index = 0
+
+        for v_event, v_freshness in self.__trajectories__.get_recent_events(p_moment, v_window):
+            if v_index >= len(self.__sign_labels__):
+                break
+
+            v_sign = signs.get_sign(v_event['event_type'])
+            if len(v_sign) == 0:
+                continue
+
+            v_alpha = signs.get_alpha(p_moment - v_event['moment'], self.__timeline__)
+            if v_alpha <= 0.0:
+                continue
+
+            v_label = self.__sign_labels__[v_index]
+            v_label.set_text(v_sign)
+            v_label.xy = (v_event['longitude'], v_event['latitude'])
+            v_label.set_color(palette.get_category_colour(v_event['category']))
+            v_label.set_alpha(v_alpha)
+            v_label.set_visible(True)
+            v_index = v_index + 1
 
     def __set_kinship__(self, p_moment: float) -> None:
         """
@@ -631,88 +749,6 @@ class Animator:
         self.__kinship_casing__.set_segments(v_segments)
         if len(v_colours) > 0:
             self.__kinship_lines__.set_colors(v_colours)
-
-    def __set_balloons__(self, p_moment: float, p_positions: list) -> None:
-        """
-        Places the labels for the events currently on screen.
-
-        Each label is put in the emptiest of eight positions around its anchor, avoiding
-        the other people on the map and the labels already placed this frame. Placement
-        happens in display coordinates, because crowding is a property of the picture and
-        not of the map: two towns a degree apart are far apart when the camera is close
-        and on top of each other when it is not.
-
-        :param p_moment:
-        :param p_positions: the people currently drawn, used as obstacles
-        :return: None
-        """
-
-        if self.__balloon_schedule__ is None:
-            return
-
-        for v_artist in self.__balloon_artists__:
-            v_artist.set_visible(False)
-
-        v_active = self.__balloon_schedule__.get_active(p_moment)
-        if len(v_active) == 0:
-            return
-
-        v_transform = self.__axes__.transData
-        v_box = self.__axes__.get_window_extent()
-        v_axes_box = (v_box.x0, v_box.y0, v_box.x1, v_box.y1)
-
-        v_obstacles = []
-        if len(p_positions) > 0:
-            v_obstacles = v_transform.transform(
-                [(v_position['longitude'], v_position['latitude']) for v_position in p_positions]).tolist()
-
-        v_placed = []
-
-        for v_balloon, v_alpha in v_active:
-            v_slot = v_balloon.__slot__
-            if v_slot >= len(self.__balloon_artists__):
-                continue
-
-            v_event = v_balloon.__event__
-            v_anchor = v_transform.transform((v_event['longitude'], v_event['latitude']))
-
-            v_offset, v_box_rectangle = balloon_module.choose_placement(
-                p_anchor=(v_anchor[0], v_anchor[1]),
-                p_text=v_event['label'],
-                p_other_anchors=v_obstacles,
-                p_placed_boxes=v_placed,
-                p_axes_box=v_axes_box,
-                p_previous_offset=self.__balloon_offsets__.get(v_slot),
-                p_font_size=c_balloon_font_size,
-                p_pixels_per_point=self.__figure__.dpi / 72.0)
-
-            self.__balloon_offsets__[v_slot] = v_offset
-
-            # Where several events share one place there may simply be nowhere for the
-            # label to go. Half a label is worse than none, so it is dropped for these
-            # frames and comes back as soon as the camera makes room. The slot keeps its
-            # assignment either way, so the label never jumps to a different event.
-            v_box_area = max((v_box_rectangle[2] - v_box_rectangle[0])
-                             * (v_box_rectangle[3] - v_box_rectangle[1]), 1.0)
-            v_inside = balloon_module.get_overlap_area(v_box_rectangle, v_axes_box) / v_box_area
-            if v_inside < c_balloon_minimum_visible:
-                continue
-
-            v_placed.append(v_box_rectangle)
-
-            v_artist = self.__balloon_artists__[v_slot]
-            v_artist.set_visible(True)
-            v_artist.set_text(v_event['label'])
-            v_artist.xy = (v_event['longitude'], v_event['latitude'])
-            v_artist.set_position(v_offset)
-            v_artist.set_alpha(v_alpha)
-
-            v_patch = v_artist.get_bbox_patch()
-            if v_patch is not None:
-                v_patch.set_alpha(0.82 * v_alpha)
-
-            if v_artist.arrow_patch is not None:
-                v_artist.arrow_patch.set_alpha(0.7 * v_alpha)
 
     def __set_cities__(self, p_extent: list) -> None:
         """
@@ -915,7 +951,7 @@ class Animator:
 
 def render_animation(p_timeline, p_camera, p_trajectory_set, p_raster_cache,
                      p_output_path: str, p_filename: str = 'chart.mp4',
-                     p_balloon_schedule=None, p_kinship_edges: list = None,
+                     p_kinship_edges: list = None,
                      p_title: str = '', p_subtitle: str = '', p_city_index=None,
                      p_dots_per_inch: int = c_figure_dots_per_inch,
                      p_bitrate: int = c_bitrate) -> str:
@@ -928,7 +964,6 @@ def render_animation(p_timeline, p_camera, p_trajectory_set, p_raster_cache,
     :param p_raster_cache:
     :param p_output_path:
     :param p_filename:
-    :param p_balloon_schedule: a BalloonSchedule, or None for no labels
     :param p_kinship_edges: list of KinshipEdge, or None for no descent lines
     :return: the file written
     """
@@ -938,7 +973,7 @@ def render_animation(p_timeline, p_camera, p_trajectory_set, p_raster_cache,
     v_animator = Animator(
         p_timeline=p_timeline, p_camera=p_camera, p_trajectory_set=p_trajectory_set,
         p_raster_cache=p_raster_cache, p_aspect=v_aspect,
-        p_balloon_schedule=p_balloon_schedule, p_kinship_edges=p_kinship_edges,
+        p_kinship_edges=p_kinship_edges,
         p_title=p_title, p_subtitle=p_subtitle, p_city_index=p_city_index,
         p_dots_per_inch=p_dots_per_inch, p_bitrate=p_bitrate)
 

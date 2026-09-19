@@ -60,6 +60,41 @@ c_geocache_fields: list[str] = [
 c_geocache_delimiter: str = ';'
 
 
+def is_comment_line(p_line: str) -> bool:
+    """
+    True when a line of the worksheet is one of its header comments.
+
+    The worksheet is meant to be opened in a spreadsheet, and saving it there rewrites
+    every line with the full set of delimiters and quotes any line containing one. The
+    comment that mentions the "checked" column comes back as
+
+        "# Put your initials or a date in the ""checked"" column"; rows marked ...
+
+    which no longer starts with a hash, so a naive filter lets it through as data and
+    invents a row whose id is the comment. Looking past a leading quote costs nothing
+    and keeps the file editable where it is meant to be edited.
+
+    :param p_line:
+    :return: bool
+    """
+
+    return p_line.lstrip('"\ufeff ').startswith('#')
+
+
+def read_delimited_rows(p_path) -> list:
+    """
+    Reads the worksheet, skipping its header comments however they were saved.
+
+    :param p_path:
+    :return: list[dict]
+    """
+
+    with open(p_path, newline='', encoding='utf-8') as v_handle:
+        v_lines = [v_line for v_line in v_handle if not is_comment_line(v_line)]
+
+    return list(csv.DictReader(v_lines, delimiter=c_geocache_delimiter))
+
+
 def parse_coordinate(p_value) -> float | None:
     """
     Converts a Gramps latitude or longitude into a float.
@@ -409,10 +444,11 @@ class PlaceIndex:
             return 0
 
         self.__geocache__ = {}
-        with open(v_file, newline='', encoding='utf-8') as v_handle:
-            v_lines = [v_line for v_line in v_handle if not v_line.startswith('#')]
 
-        for v_row in csv.DictReader(v_lines, delimiter=c_geocache_delimiter):
+        for v_row in read_delimited_rows(v_file):
+            if not (v_row.get('gramps_id') or '').strip():
+                continue
+
             v_latitude = parse_coordinate(v_row.get('latitude'))
             v_longitude = parse_coordinate(v_row.get('longitude'))
             if (v_latitude is None) or (v_longitude is None):
