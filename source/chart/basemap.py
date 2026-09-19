@@ -32,20 +32,32 @@ c_attribution_lines: list[str] = [
 
 c_attribution_file: str = 'ATTRIBUTION.txt'
 
-# Douglas-Peucker tolerance in degrees. At the scale this chart ever shows, a tenth
-# of this would be invisible and ten times slower to draw.
-c_simplify_tolerance: float = 0.02
+# Douglas-Peucker tolerance in degrees. Kept fine: measured on the 1715 snapshot, the
+# whole dataset is only about sixty vertices per polity, so the angular look of these
+# borders is the source data rather than the simplification, and throwing more of it
+# away buys nothing. At this tolerance simplification is nearly a no-op and costs
+# 0.03 s per era.
+c_simplify_tolerance: float = 0.001
+
+# Corner-rounding passes over each ring. These outlines were digitised coarsely and
+# read as faceted polygons at map scale. Rounding them is also the more honest
+# rendering: a border the dataset itself marks as approximate should not be drawn with
+# sharp surveyed-looking corners.
+c_smoothing_passes: int = 2
 
 # Border certainty, as the dataset records it: 1 approximate .. 3 settled in law
+# Weights kept low: over a coloured terrain these read far heavier than they did over
+# a flat fill, and a border the dataset marks as approximate should not be the boldest
+# thing on the map.
 c_precision_styles: dict = {
-    1: {'linewidth': 0.5, 'alpha': 0.25, 'dashes': (3, 3)},
-    2: {'linewidth': 0.6, 'alpha': 0.40, 'dashes': (6, 3)},
-    3: {'linewidth': 0.7, 'alpha': 0.55, 'dashes': None}}
+    1: {'linewidth': 0.45, 'alpha': 0.30, 'dashes': (3, 3)},
+    2: {'linewidth': 0.55, 'alpha': 0.42, 'dashes': (6, 3)},
+    3: {'linewidth': 0.65, 'alpha': 0.52, 'dashes': None}}
 
 c_default_precision: int = 2
-c_border_colour: str = '#7a6a5a'
-c_halo_width_multiplier: float = 4.0
-c_halo_alpha_multiplier: float = 0.25
+c_border_colour: str = '#6b5644'
+c_halo_width_multiplier: float = 2.2
+c_halo_alpha_multiplier: float = 0.18
 
 # These outlines were drawn for global and continental maps. Zoomed in far enough,
 # they visibly disagree with the coastline - and a national border means little at the
@@ -54,6 +66,82 @@ c_halo_alpha_multiplier: float = 0.25
 c_fade_full_degrees: float = 6.0   # at or above this width, borders draw at full strength
 c_fade_out_degrees: float = 1.0    # at or below this width, borders are gone
 c_fade_floor: float = 0.0
+
+
+def smooth_ring(p_coordinates: list, p_passes: int = c_smoothing_passes) -> list:
+    """
+    Chaikin corner-cutting on a closed ring.
+
+    Each pass replaces every corner with two points a quarter and three quarters along
+    its edges, which rounds the angle without moving the line far. Two passes are
+    enough to take the facets off a coarse outline; more starts shrinking small shapes.
+
+    :param p_coordinates: the ring, first point repeated at the end
+    :param p_passes:
+    :return: list of (x, y)
+    """
+
+    v_points = list(p_coordinates)
+    if len(v_points) < 4:
+        return v_points
+
+    if v_points[0] == v_points[-1]:
+        v_points = v_points[:-1]
+
+    for _ in range(p_passes):
+        if len(v_points) < 4:
+            break
+
+        v_next = []
+        for v_index in range(len(v_points)):
+            v_a = v_points[v_index]
+            v_b = v_points[(v_index + 1) % len(v_points)]
+            v_next.append((0.75 * v_a[0] + 0.25 * v_b[0], 0.75 * v_a[1] + 0.25 * v_b[1]))
+            v_next.append((0.25 * v_a[0] + 0.75 * v_b[0], 0.25 * v_a[1] + 0.75 * v_b[1]))
+        v_points = v_next
+
+    return v_points + [v_points[0]]
+
+
+def smooth_geometry(p_geometry, p_passes: int = c_smoothing_passes):
+    """
+    Rounds the corners of a polygon or multipolygon.
+
+    :param p_geometry: a shapely geometry
+    :param p_passes:
+    :return: a shapely geometry
+    """
+
+    if p_passes <= 0:
+        return p_geometry
+
+    v_polygons = p_geometry.geoms if hasattr(p_geometry, 'geoms') else [p_geometry]
+    v_smoothed = []
+
+    for v_polygon in v_polygons:
+        if not hasattr(v_polygon, 'exterior'):
+            continue
+
+        try:
+            v_exterior = smooth_ring(list(v_polygon.exterior.coords), p_passes)
+            v_interiors = [smooth_ring(list(v_ring.coords), p_passes)
+                           for v_ring in v_polygon.interiors]
+            v_new = shapely.geometry.Polygon(v_exterior, v_interiors)
+            if not v_new.is_valid:
+                v_new = v_new.buffer(0)
+            if not v_new.is_empty:
+                v_smoothed.append(v_new)
+        except (ValueError, shapely.errors.GEOSException):
+            v_smoothed.append(v_polygon)
+
+    if len(v_smoothed) == 0:
+        return p_geometry
+
+    if len(v_smoothed) == 1:
+        return v_smoothed[0]
+
+    return shapely.geometry.MultiPolygon([v_geometry for v_geometry in v_smoothed
+                                          if v_geometry.geom_type == 'Polygon'])
 
 
 def get_era_year(p_year: int) -> int:
@@ -288,6 +376,10 @@ class EraLibrary:
             if v_geometry.is_empty:
                 continue
 
+            v_geometry = smooth_geometry(v_geometry)
+            if v_geometry.is_empty:
+                continue
+
             v_properties = v_feature.get('properties', {})
             v_precision = v_properties.get('BORDERPRECISION')
             if not isinstance(v_precision, int) or (v_precision not in c_precision_styles):
@@ -515,10 +607,15 @@ class RasterCache:
     __era_library__ = None
     __cache_path__: Path = None
     __size_pixels__: int = c_raster_size_pixels
+    __terrain__ = None
+    __draw_borders__: bool = False
 
-    def __init__(self, p_era_library, p_cache_path: str = None, p_size_pixels: int = c_raster_size_pixels):
+    def __init__(self, p_era_library, p_cache_path: str = None, p_size_pixels: int = c_raster_size_pixels,
+                 p_terrain=None, p_draw_borders: bool = False):
         self.__era_library__ = p_era_library
         self.__size_pixels__ = p_size_pixels
+        self.__terrain__ = p_terrain
+        self.__draw_borders__ = p_draw_borders
 
         if p_cache_path is None:
             self.__cache_path__ = p_era_library.__cache_path__.joinpath('rasters')
@@ -526,6 +623,13 @@ class RasterCache:
             self.__cache_path__ = Path(p_cache_path)
 
         self.__cache_path__.mkdir(parents=True, exist_ok=True)
+
+    def is_drawing_borders(self) -> bool:
+        """
+        :return: bool
+        """
+
+        return self.__draw_borders__
 
     def get(self, p_year: int, p_extent: list) -> tuple:
         """
@@ -539,8 +643,16 @@ class RasterCache:
         v_era = get_era_year(p_year)
         v_level, v_snapped = snap_extent(p_extent)
 
+        v_style = self.__terrain__.__name__ if (self.__terrain__ is not None
+                                                and self.__terrain__.is_available()) else 'flat'
+        if not self.__draw_borders__:
+            # Without borders nothing in the tile depends on the era, so one tile serves
+            # the whole film at that place and scale
+            v_era = 0
+
         v_name = (f'era{v_era}_lvl{v_level:g}'
-                  f'_w{v_snapped[0]:.4f}_s{v_snapped[2]:.4f}_{self.__size_pixels__}.png')
+                  f'_w{v_snapped[0]:.4f}_s{v_snapped[2]:.4f}_{self.__size_pixels__}_{v_style}'
+                  f'{"_b" if self.__draw_borders__ else ""}.png')
         v_path = self.__cache_path__.joinpath(v_name)
 
         if not v_path.exists():
@@ -576,15 +688,172 @@ class RasterCache:
         v_axes.set_extent(p_extent, crs=ccrs.PlateCarree())
         v_axes.set_axis_off()
 
-        v_axes.add_feature(cfeature.OCEAN.with_scale(v_scale), facecolor=c_raster_ocean)
-        v_axes.add_feature(cfeature.LAND.with_scale(v_scale), facecolor=c_raster_land)
-        v_axes.add_feature(cfeature.LAKES.with_scale(v_scale), facecolor=c_raster_lake, alpha=0.8)
-        v_axes.add_feature(cfeature.RIVERS.with_scale(v_scale), edgecolor=c_raster_river, linewidth=0.4)
-        v_axes.coastlines(resolution=v_scale, color=c_raster_coast, linewidth=0.5)
+        v_terrain = self.__terrain__.get_crop(p_extent) if self.__terrain__ is not None else None
 
-        self.__era_library__.draw_borders(v_axes, p_era_year, p_extent=p_extent)
+        if v_terrain is not None:
+            # Terrain carries the colour: land tinted by cover and elevation, water by
+            # depth, with shaded relief. It is soft at this scale, which is why every
+            # edge the eye reads is drawn as vector on top of it rather than relied on
+            # from the image.
+            v_axes.imshow(v_terrain, origin='upper', extent=p_extent,
+                          transform=ccrs.PlateCarree(), alpha=c_terrain_alpha,
+                          interpolation='bilinear', zorder=0)
+        else:
+            v_axes.add_feature(cfeature.OCEAN.with_scale(v_scale), facecolor=c_raster_ocean)
+            v_axes.add_feature(cfeature.LAND.with_scale(v_scale), facecolor=c_raster_land)
+            v_axes.add_feature(cfeature.LAKES.with_scale(v_scale), facecolor=c_raster_lake, alpha=0.8)
+
+        v_axes.add_feature(cfeature.RIVERS.with_scale(v_scale), edgecolor=c_raster_river, linewidth=0.5)
+        v_axes.coastlines(resolution=v_scale, color=c_raster_coast, linewidth=0.6)
+
+        if self.__draw_borders__:
+            self.__era_library__.draw_borders(v_axes, p_era_year, p_extent=p_extent)
 
         v_figure.savefig(p_path, dpi=v_dots_per_inch, pad_inches=0.0)
         plt.close(v_figure)
 
         logging.info(f'Rendered basemap tile {p_path.name}')
+
+
+# Natural Earth's cartographic terrain rasters: land tinted by cover and elevation,
+# water by depth, with shaded relief. This is the look the NASA Blue Marble image
+# suggests, but drawn for maps rather than photographed, so it stays legible under the
+# lines and labels the chart puts on top.
+#
+# The 50m sheet is the default. Neither sheet is sharp at the scale this film usually
+# sits at - 30 px per degree against a frame that wants about 160 - so the terrain is
+# a soft wash of colour underneath, and every edge the eye actually reads (coastline,
+# rivers, borders) is drawn as vector on top of it.
+c_terrain_sources: dict = {
+    '50m': {'url': 'https://naturalearth.s3.amazonaws.com/50m_raster/NE1_50M_SR_W.zip',
+            'member': 'NE1_50M_SR_W.tif', 'pixels_per_degree': 30},
+    '10m': {'url': 'https://naturalearth.s3.amazonaws.com/10m_raster/NE1_HR_LC_SR_W_DR.zip',
+            'member': 'NE1_HR_LC_SR_W_DR.tif', 'pixels_per_degree': 60}}
+
+c_default_terrain: str = '50m'
+
+# How much paler the terrain is drawn, so the marks stay dominant
+c_terrain_alpha: float = 0.72
+
+
+class TerrainImage:
+    """
+    The coloured terrain sheet the basemap tiles are painted with.
+
+    Downloaded once, unpacked once, then held in memory and cropped per tile. It is a
+    plate carree image of the whole world, so cropping is arithmetic on pixel indices
+    rather than a reprojection.
+    """
+
+    __path__: Path = None
+    __array__ = None
+    __name__: str = None
+
+    def __init__(self, p_cache_path: str, p_name: str = c_default_terrain,
+                 p_allow_download: bool = True):
+        self.__name__ = p_name if p_name in c_terrain_sources else c_default_terrain
+
+        v_source = c_terrain_sources[self.__name__]
+        v_directory = Path(p_cache_path)
+        v_directory.mkdir(parents=True, exist_ok=True)
+
+        self.__path__ = v_directory.joinpath(v_source['member'])
+
+        if not self.__path__.exists():
+            if not p_allow_download:
+                logging.warning(f'Terrain sheet {self.__name__} is not cached and downloading is disabled')
+                return
+            self.__download__(v_source, v_directory)
+
+    def __download__(self, p_source: dict, p_directory: Path) -> None:
+        """
+        Fetches and unpacks the terrain sheet.
+
+        :param p_source:
+        :param p_directory:
+        :return: None
+        """
+
+        import zipfile
+
+        v_zip_path = p_directory.joinpath(Path(p_source['url']).name)
+
+        if not v_zip_path.exists():
+            logging.info(f'Downloading the {self.__name__} terrain sheet - this happens once')
+            try:
+                with urllib.request.urlopen(p_source['url'], timeout=600) as v_response:
+                    v_zip_path.write_bytes(v_response.read())
+            except (urllib.error.URLError, TimeoutError) as v_error:
+                logging.warning(f'Cannot download the terrain sheet: {v_error}')
+                return
+
+        try:
+            with zipfile.ZipFile(v_zip_path) as v_archive:
+                for v_member in v_archive.namelist():
+                    if v_member.endswith(p_source['member']):
+                        self.__path__.write_bytes(v_archive.read(v_member))
+                        break
+        except (OSError, zipfile.BadZipFile) as v_error:
+            logging.warning(f'Cannot unpack the terrain sheet: {v_error}')
+            return
+
+        v_zip_path.unlink(missing_ok=True)
+        logging.info(f'Terrain sheet ready: {self.__path__}')
+
+    def is_available(self) -> bool:
+        """
+        :return: bool
+        """
+
+        return (self.__path__ is not None) and self.__path__.exists()
+
+    def __load__(self):
+        """
+        :return: the whole sheet as a numpy array, or None
+        """
+
+        if self.__array__ is not None:
+            return self.__array__
+
+        if not self.is_available():
+            return None
+
+        try:
+            import numpy
+            from PIL import Image
+
+            Image.MAX_IMAGE_PIXELS = None
+            with Image.open(self.__path__) as v_image:
+                self.__array__ = numpy.asarray(v_image.convert('RGB'))
+            logging.info(f'Terrain sheet loaded: {self.__array__.shape[1]}x{self.__array__.shape[0]}')
+        except Exception as v_error:
+            logging.warning(f'Cannot read the terrain sheet: {v_error}')
+            return None
+
+        return self.__array__
+
+    def get_crop(self, p_extent: list):
+        """
+        The part of the sheet covering a geographic extent.
+
+        :param p_extent: [west, east, south, north]
+        :return: numpy array, or None when the sheet is unavailable
+        """
+
+        v_array = self.__load__()
+        if v_array is None:
+            return None
+
+        v_height, v_width = v_array.shape[0], v_array.shape[1]
+
+        v_left = int((p_extent[0] + 180.0) / 360.0 * v_width)
+        v_right = int((p_extent[1] + 180.0) / 360.0 * v_width)
+        v_top = int((90.0 - p_extent[3]) / 180.0 * v_height)
+        v_bottom = int((90.0 - p_extent[2]) / 180.0 * v_height)
+
+        v_left = max(0, min(v_width - 2, v_left))
+        v_right = max(v_left + 1, min(v_width, v_right))
+        v_top = max(0, min(v_height - 2, v_top))
+        v_bottom = max(v_top + 1, min(v_height, v_bottom))
+
+        return v_array[v_top:v_bottom, v_left:v_right]

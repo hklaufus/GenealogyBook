@@ -11,6 +11,8 @@ import matplotlib.image as mimage
 import matplotlib.pyplot as plt
 import numpy
 
+import matplotlib.patheffects as patheffects
+
 from matplotlib.collections import LineCollection
 
 from . import balloon as balloon_module
@@ -44,8 +46,19 @@ c_event_ring_base: float = 90.0
 c_event_ring_growth: float = 900.0
 
 c_person_marker_size: float = 44.0
+
+# Terrain colouring moved the surface out from under the validated palette: on open
+# sea every mark fell below the 3:1 contrast minimum, and washing the terrain pale
+# enough to fix that (alpha 0.35) still only reached 2.85 while throwing away the
+# colour the terrain was added for. So the marks carry a light halo instead, which is
+# the secondary encoding a contrast warning obliges - a mark is then read against its
+# own halo rather than against whatever happens to be behind it.
+c_halo_colour: str = '#ffffff'
+c_halo_alpha: float = 0.75
+c_halo_extra_size: float = 90.0
+c_halo_line_width: float = 2.6
 c_migration_colour: str = palette.c_migration
-c_migration_width: float = 1.3
+c_migration_width: float = 1.9
 c_arc_bulge: float = 0.18
 c_arc_points: int = 24
 
@@ -53,10 +66,10 @@ c_arc_points: int = 24
 # drawn more quietly than a migration: descent is the background of the film, movement
 # is the event in it.
 c_kinship_colour: str = palette.c_descent
-c_kinship_width: float = 0.9
+c_kinship_width: float = 1.3
 c_kinship_draw_years: float = 2.0
 c_kinship_fade_years: float = 3.0
-c_kinship_alpha: float = 0.45
+c_kinship_alpha: float = 0.6
 
 c_balloon_font_size: float = 8.5
 c_balloon_text_colour: str = palette.c_label_ink
@@ -79,8 +92,37 @@ def get_generation_colourmap():
     return matplotlib.colors.LinearSegmentedColormap.from_list(
         'generation', palette.c_generation_ramp)
 
-c_credit_text: str = ('Boundaries: historical-basemaps (GPL-3.0)  ·  '
-                      'Geography: Natural Earth  ·  Geocoding: OpenStreetMap (ODbL)')
+# Landmark cities. Drawn quietly and uniformly: they orient the viewer, they are not
+# the subject, and they carry no claim about how big any of them was at the time.
+c_city_marker_size: float = 13.0
+c_city_colour: str = '#4a5560'
+c_city_font_size: float = 7.5
+c_city_label_limit: int = 9
+c_city_label_separation: float = 58.0
+
+c_credit_terrain: str = 'Terrain: Natural Earth'
+c_credit_borders: str = 'Boundaries: historical-basemaps (GPL-3.0)'
+c_credit_geocoding: str = 'Geocoding: OpenStreetMap (ODbL)'
+
+
+def get_credit_text(p_with_borders: bool) -> str:
+    """
+    The sources actually used in this render.
+
+    Credit for a dataset the frame does not draw is not a courtesy, it is a false
+    statement about where the picture came from, so the border attribution appears
+    only when the borders do.
+
+    :param p_with_borders:
+    :return: str
+    """
+
+    v_parts = [c_credit_terrain]
+    if p_with_borders:
+        v_parts.append(c_credit_borders)
+    v_parts.append(c_credit_geocoding)
+
+    return '  ·  '.join(v_parts)
 
 
 def make_arc(p_from: tuple, p_to: tuple, p_progress: float):
@@ -139,6 +181,10 @@ class Animator:
     __verified_scatter__ = None
     __unverified_scatter__ = None
     __event_scatter__ = None
+    __event_halo__ = None
+    __unverified_halo__ = None
+    __migration_casing__ = None
+    __kinship_casing__ = None
     __migration_lines__ = None
     __year_text__ = None
     __era_text__ = None
@@ -154,6 +200,10 @@ class Animator:
     __kinship_edges__: list = None
     __kinship_lines__ = None
 
+    __city_index__ = None
+    __city_scatter__ = None
+    __city_labels__: list = None
+
     __title__: str = ''
     __subtitle__: str = ''
     __title_artists__: list = None
@@ -165,7 +215,7 @@ class Animator:
 
     def __init__(self, p_timeline, p_camera, p_trajectory_set, p_raster_cache, p_aspect: float,
                  p_balloon_schedule=None, p_kinship_edges: list = None,
-                 p_title: str = '', p_subtitle: str = '',
+                 p_title: str = '', p_subtitle: str = '', p_city_index=None,
                  p_dots_per_inch: int = c_figure_dots_per_inch, p_bitrate: int = c_bitrate):
         self.__timeline__ = p_timeline
         self.__camera__ = p_camera
@@ -177,6 +227,7 @@ class Animator:
         self.__balloon_offsets__ = {}
         self.__title__ = p_title
         self.__subtitle__ = p_subtitle
+        self.__city_index__ = p_city_index
         self.__dots_per_inch__ = p_dots_per_inch
         self.__bitrate__ = p_bitrate
         self.__generation_range__ = p_trajectory_set.get_generation_range()
@@ -214,26 +265,59 @@ class Animator:
             numpy.zeros((2, 2, 4)), extent=[0, 1, 0, 1], origin='upper', zorder=1,
             alpha=0.0, aspect='auto')
 
+        # Each line gets a pale casing under it, for the same reason the marks get a
+        # halo: over terrain a thin coloured line loses its edge against the ground
+        self.__kinship_casing__ = LineCollection(
+            [], colors=c_halo_colour, linewidths=c_kinship_width + 1.1, alpha=0.38, zorder=2)
+        self.__axes__.add_collection(self.__kinship_casing__)
+
         # Kinship sits below migration: descent is the background, movement the event
         self.__kinship_lines__ = LineCollection(
             [], colors=c_kinship_colour, linewidths=c_kinship_width, zorder=2)
         self.__axes__.add_collection(self.__kinship_lines__)
 
+        self.__migration_casing__ = LineCollection(
+            [], colors=c_halo_colour, linewidths=c_migration_width + 1.2, alpha=0.42, zorder=3)
+        self.__axes__.add_collection(self.__migration_casing__)
+
         self.__migration_lines__ = LineCollection(
             [], colors=c_migration_colour, linewidths=c_migration_width, zorder=3)
         self.__axes__.add_collection(self.__migration_lines__)
 
+        # Under everything the family does, so a landmark never obscures an ancestor
+        self.__city_scatter__ = self.__axes__.scatter(
+            [], [], s=c_city_marker_size, marker='s', facecolors=c_city_colour,
+            edgecolors=c_halo_colour, linewidths=0.8, alpha=0.85, zorder=3)
+
+        self.__city_labels__ = [
+            self.__axes__.annotate(
+                '', xy=(0.0, 0.0), xytext=(6, 4), textcoords='offset points',
+                fontsize=c_city_font_size, color=c_city_colour, alpha=0.9,
+                annotation_clip=True, zorder=3,
+                path_effects=[patheffects.withStroke(linewidth=2.2, foreground=c_halo_colour)])
+            for _ in range(c_city_label_limit)]
+        for v_label in self.__city_labels__:
+            v_label.set_visible(False)
+
+        self.__event_halo__ = self.__axes__.scatter(
+            [], [], s=[], facecolors='none', edgecolors=c_halo_colour,
+            linewidths=c_halo_line_width, alpha=c_halo_alpha, zorder=4)
+
         self.__event_scatter__ = self.__axes__.scatter(
-            [], [], s=[], facecolors='none', edgecolors=[], linewidths=1.4, zorder=5)
+            [], [], s=[], facecolors='none', edgecolors=[], linewidths=1.6, zorder=5)
 
         self.__verified_scatter__ = self.__axes__.scatter(
             [], [], s=c_person_marker_size, c=[], cmap=get_generation_colourmap(),
             vmin=self.__generation_range__[0], vmax=self.__generation_range__[1],
-            edgecolors='white', linewidths=0.5, zorder=6)
+            edgecolors=c_halo_colour, linewidths=1.5, zorder=6)
+
+        self.__unverified_halo__ = self.__axes__.scatter(
+            [], [], s=c_person_marker_size, facecolors='none', edgecolors=c_halo_colour,
+            linewidths=c_halo_line_width, alpha=c_halo_alpha, zorder=5)
 
         self.__unverified_scatter__ = self.__axes__.scatter(
             [], [], s=c_person_marker_size, facecolors='none', edgecolors=[],
-            linewidths=1.0, zorder=6)
+            linewidths=1.2, zorder=6)
 
         self.__year_text__ = self.__figure__.text(
             0.018, 0.94, '', fontsize=30, color=c_text_colour, weight='light', ha='left', va='top')
@@ -263,8 +347,11 @@ class Animator:
         self.__build_legend__()
         self.__build_title__()
 
+        v_with_borders = (self.__raster_cache__ is not None
+                          and self.__raster_cache__.is_drawing_borders())
         self.__figure__.text(
-            0.982, 0.028, c_credit_text, fontsize=7, color=c_muted_colour, ha='right', va='bottom')
+            0.982, 0.028, get_credit_text(v_with_borders), fontsize=7,
+            color=c_muted_colour, ha='right', va='bottom')
 
     def __build_title__(self) -> None:
         """
@@ -466,6 +553,7 @@ class Animator:
         v_extent = self.__camera__.get_extent(p_frame)
 
         v_era = self.__update_basemap__(v_moment, v_extent)
+        self.__set_cities__(v_extent)
 
         self.__axes__.set_xlim(v_extent[0], v_extent[1])
         self.__axes__.set_ylim(v_extent[2], v_extent[3])
@@ -484,6 +572,8 @@ class Animator:
         self.__set_balloons__(v_moment, v_positions)
 
         self.__year_text__.set_text(self.__timeline__.get_year_label(p_frame))
+        # The era label belongs to the borders. With borders off there is no era on
+        # screen to name, and printing one would claim something the frame does not show.
         self.__era_text__.set_text(f'borders as of {v_era}' if v_era > 0 else '')
         self.__status_text__.set_text(
             f'{len(v_positions)} people on the map'
@@ -493,9 +583,12 @@ class Animator:
         self.__log_progress__(p_frame)
 
         return ((self.__current_image__, self.__previous_image__, self.__verified_scatter__,
-                 self.__unverified_scatter__, self.__event_scatter__, self.__migration_lines__,
-                 self.__kinship_lines__, self.__year_text__, self.__era_text__, self.__status_text__)
-                + tuple(self.__balloon_artists__))
+                 self.__unverified_scatter__, self.__unverified_halo__, self.__event_scatter__,
+                 self.__event_halo__, self.__migration_lines__, self.__migration_casing__,
+                 self.__kinship_lines__, self.__kinship_casing__,
+                 self.__city_scatter__, self.__year_text__, self.__era_text__,
+                 self.__status_text__)
+                + tuple(self.__balloon_artists__) + tuple(self.__city_labels__))
 
     def __set_kinship__(self, p_moment: float) -> None:
         """
@@ -535,6 +628,7 @@ class Animator:
             v_colours.append((v_base[0], v_base[1], v_base[2], v_alpha))
 
         self.__kinship_lines__.set_segments(v_segments)
+        self.__kinship_casing__.set_segments(v_segments)
         if len(v_colours) > 0:
             self.__kinship_lines__.set_colors(v_colours)
 
@@ -620,6 +714,57 @@ class Animator:
             if v_artist.arrow_patch is not None:
                 v_artist.arrow_patch.set_alpha(0.7 * v_alpha)
 
+    def __set_cities__(self, p_extent: list) -> None:
+        """
+        Places the landmark cities currently in view.
+
+        Markers for all of them, names for as many as fit without crowding. The names
+        are the point - a dot on its own orients nobody - so the limit is on labels
+        rather than on markers.
+
+        :param p_extent: [west, east, south, north]
+        :return: None
+        """
+
+        if self.__city_index__ is None:
+            return
+
+        v_visible = self.__city_index__.get_visible(p_extent)
+
+        for v_label in self.__city_labels__:
+            v_label.set_visible(False)
+
+        if len(v_visible) == 0:
+            self.__city_scatter__.set_offsets(numpy.empty((0, 2)))
+            return
+
+        self.__city_scatter__.set_offsets(
+            numpy.array([[v_city['longitude'], v_city['latitude']] for v_city in v_visible]))
+
+        v_transform = self.__axes__.transData
+        v_placed = []
+        v_index = 0
+
+        for v_city in v_visible:
+            if v_index >= len(self.__city_labels__):
+                break
+
+            v_point = v_transform.transform((v_city['longitude'], v_city['latitude']))
+
+            v_crowded = any(abs(v_point[0] - v_other[0]) < c_city_label_separation
+                            and abs(v_point[1] - v_other[1]) < c_city_label_separation * 0.45
+                            for v_other in v_placed)
+            if v_crowded:
+                continue
+
+            v_placed.append(v_point)
+
+            v_label = self.__city_labels__[v_index]
+            v_label.set_text(v_city['name'])
+            v_label.xy = (v_city['longitude'], v_city['latitude'])
+            v_label.set_visible(True)
+            v_index = v_index + 1
+
     def __set_people__(self, p_scatter, p_positions: list, p_filled: bool) -> None:
         """
         :param p_scatter:
@@ -632,6 +777,8 @@ class Animator:
             p_scatter.set_offsets(numpy.empty((0, 2)))
             if p_filled:
                 p_scatter.set_array(numpy.array([]))
+            else:
+                self.__unverified_halo__.set_offsets(numpy.empty((0, 2)))
             return
 
         v_offsets = numpy.array([[v_position['longitude'], v_position['latitude']]
@@ -648,6 +795,7 @@ class Animator:
             v_span = max(v_high - v_low, 1)
             p_scatter.set_edgecolors([v_colourmap((v_generation - v_low) / v_span)
                                       for v_generation in v_generations])
+            self.__unverified_halo__.set_offsets(v_offsets)
 
     def __set_events__(self, p_moment: float) -> None:
         """
@@ -660,8 +808,9 @@ class Animator:
         v_recent = self.__trajectories__.get_recent_events(p_moment, c_event_window_years)
 
         if len(v_recent) == 0:
-            self.__event_scatter__.set_offsets(numpy.empty((0, 2)))
-            self.__event_scatter__.set_sizes(numpy.array([]))
+            for v_artist in (self.__event_scatter__, self.__event_halo__):
+                v_artist.set_offsets(numpy.empty((0, 2)))
+                v_artist.set_sizes(numpy.array([]))
             self.__event_scatter__.set_edgecolors(numpy.empty((0, 4)))
             return
 
@@ -680,6 +829,14 @@ class Animator:
         self.__event_scatter__.set_sizes(numpy.array(v_sizes))
         self.__event_scatter__.set_edgecolors(v_colours)
 
+        # The halo fades with the ring it sits under. Its alpha has to ride in the
+        # colours: a scatter takes either one colour and one alpha, or as many of each,
+        # and a single white with many alphas is neither.
+        self.__event_halo__.set_offsets(numpy.array(v_offsets))
+        self.__event_halo__.set_sizes(numpy.array(v_sizes))
+        self.__event_halo__.set_edgecolors(
+            [(1.0, 1.0, 1.0, v_colour[3] * c_halo_alpha) for v_colour in v_colours])
+
     def __set_migrations__(self, p_moment: float) -> None:
         """
         Draws the moves currently under way.
@@ -692,6 +849,7 @@ class Animator:
 
         if len(v_active) == 0:
             self.__migration_lines__.set_segments([])
+            self.__migration_casing__.set_segments([])
             return
 
         v_segments = []
@@ -708,6 +866,7 @@ class Animator:
 
         self.__migration_lines__.set_segments(v_segments)
         self.__migration_lines__.set_colors(v_colours)
+        self.__migration_casing__.set_segments(v_segments)
 
     def __log_progress__(self, p_frame: int) -> None:
         """
@@ -757,7 +916,7 @@ class Animator:
 def render_animation(p_timeline, p_camera, p_trajectory_set, p_raster_cache,
                      p_output_path: str, p_filename: str = 'chart.mp4',
                      p_balloon_schedule=None, p_kinship_edges: list = None,
-                     p_title: str = '', p_subtitle: str = '',
+                     p_title: str = '', p_subtitle: str = '', p_city_index=None,
                      p_dots_per_inch: int = c_figure_dots_per_inch,
                      p_bitrate: int = c_bitrate) -> str:
     """
@@ -780,7 +939,7 @@ def render_animation(p_timeline, p_camera, p_trajectory_set, p_raster_cache,
         p_timeline=p_timeline, p_camera=p_camera, p_trajectory_set=p_trajectory_set,
         p_raster_cache=p_raster_cache, p_aspect=v_aspect,
         p_balloon_schedule=p_balloon_schedule, p_kinship_edges=p_kinship_edges,
-        p_title=p_title, p_subtitle=p_subtitle,
+        p_title=p_title, p_subtitle=p_subtitle, p_city_index=p_city_index,
         p_dots_per_inch=p_dots_per_inch, p_bitrate=p_bitrate)
 
     return v_animator.write(str(Path(p_output_path).joinpath(p_filename)))

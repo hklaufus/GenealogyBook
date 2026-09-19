@@ -18,8 +18,9 @@ c_presence_weight: float = 1.0
 c_event_window_years: float = 3.0
 
 # Smoothing time constant, in years of story time. Larger is calmer and lazier to
-# follow the action; smaller chases every birth.
-c_smoothing_years: float = 6.0
+# follow the action; smaller chases every birth. Raised from 6 to 10 after watching
+# the film: at 6 the zoom visibly hunts.
+c_smoothing_years: float = 10.0
 
 # How far the smoothed centre may sit from the framing the fit asked for, as a
 # fraction of the width being shown
@@ -28,6 +29,10 @@ c_centre_leash: float = 0.40
 # The most the view may be widened, as a multiple of what the smoothing chose, to hold
 # the framing the fit asked for
 c_widen_limit: float = 3.0
+
+# How hard to smooth the width floor relative to the camera itself. Below 1 is slower
+# and calmer than the camera, which is what a floor should be.
+c_floor_smoothing: float = 0.35
 
 # Zoom is smoothed as a logarithm so that zooming in and out are equally quick; in
 # linear space a zoom-out would always look faster than the zoom-in that preceded it.
@@ -160,8 +165,15 @@ class Camera:
         # emigrates, and snapping the whole film open to hold a few distant emigrants
         # costs more than leaving them off the edge - which is what the percentile clip
         # decided in the first place.
-        v_floor = numpy.minimum(numpy.asarray(v_widths, dtype=float),
-                                v_smooth_width * c_widen_limit)
+        # The floor has to be smoothed before it is applied. Taking it straight from
+        # the per-frame fit hands the raw jitter back to the camera: a person appearing
+        # or dying changes the fitted width by a step, and the floor turns every one of
+        # those steps into a visible jerk. Measured before this was done, the zoom
+        # changed by up to 109% in a single frame and reversed direction on 16% of them.
+        v_floor_source = numpy.exp(smooth_forward_backward(
+            numpy.log(numpy.asarray(v_widths, dtype=float)), v_alpha * c_floor_smoothing))
+
+        v_floor = numpy.minimum(v_floor_source, v_smooth_width * c_widen_limit)
 
         v_smooth_width = numpy.maximum(v_smooth_width, v_floor)
         v_smooth_width = numpy.exp(smooth_forward_backward(numpy.log(v_smooth_width), v_alpha))

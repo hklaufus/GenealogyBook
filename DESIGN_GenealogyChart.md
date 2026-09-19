@@ -326,6 +326,25 @@ previous framing rather than cutting away.
 Outliers outside the frame get an arrow at the frame edge rather than forcing a
 zoom-out.
 
+### 4.6b `cities.py` — landmark cities
+
+Added 2026-09-19 on request. A fixed set of 64 towns that were already established and
+locally significant well before the film begins in 1570 and still exist, so drawing
+them is true across the whole span rather than only at its recent end. 62 resolve; the
+coordinates come from Natural Earth, and from Wikidata for the ones Natural Earth's
+sparse 7,342-place global selection omits — which is most of the
+smaller Dutch towns. None are typed in by
+hand.
+
+They are drawn as uniform markers with a name and **no size**, because the data to
+size them honestly does not exist in reach. The Reba/Reitsma/Seto historical urban
+populations (city, lat, lon, **year**, population, 3700 BC–AD 2000) would do it, but
+sits behind a SEDAC registration; the open substitutes are archaeological ruins with
+no populations, an AD-2000-only snapshot, and Wikidata's **13 population records
+before 1850 across four cities**. Sizing them by present-day population instead would
+put twentieth-century conurbations on a seventeenth-century map — the same class of
+anachronism that got the borders turned off.
+
 ### 4.7 `basemap.py` — geography and era borders
 
 Built in milestone 2. Three parts:
@@ -348,6 +367,20 @@ of extent widths (each half the one above) and aligned to a grid of that size, w
 1.6× margin so the camera can pan inside one tile. Measured: 4.75 s for a first
 render, 0.000 s thereafter, and a 0.4° pan reuses the same tile. Over ~1830 frames
 that is the difference between a handful of renders and about two and a half hours.
+
+**Terrain (added 2026-09-19).** The background is Natural Earth's cartographic terrain
+sheet — land tinted by cover and elevation, water by depth, with shaded relief —
+downloaded once and cached, then cropped per tile. Neither the 50m sheet (30 px per
+degree) nor the 10m one (60) is sharp at a 9° view, which wants about 160, so the
+terrain is a soft wash of colour and every edge the eye actually reads is drawn as
+vector on top of it.
+
+It also invalidated the palette. Re-validated against the terrain, **every mark fell
+below the 3:1 contrast minimum over open sea**, and washing the terrain pale enough to
+fix it (alpha 0.35) still only reached 2.85 while discarding the colour it was added
+for. The marks therefore carry a white halo and the lines a pale casing — the
+secondary encoding a contrast warning obliges — so a mark is read against its own halo
+rather than against whatever is behind it.
 
 **Zoom fade (added during milestone 2, not in the original design).** These outlines
 were drawn for global and continental maps. Zoomed to a province they visibly disagree
@@ -462,9 +495,25 @@ iterable in seconds instead of minutes.
 
 ---
 
-## 5. Historical borders
+## 5. Historical borders — off by default
 
-The least reliable part of the project, and worth being honest about on screen.
+**Decided after watching the film (2026-09-19): borders are opt-in, `--borders`.**
+These outlines are digitised for global and continental maps. At the scale this film
+usually sits at — a median view about 9° wide — they diverge visibly from the real
+coastline and cut across water, which reads as an error rather than as history. The
+zoom fade added in milestone 2 softened that; it did not fix it. Turning them off by
+default is the honest answer, and the terrain, coastline and rivers carry the map
+perfectly well without them.
+
+With borders off there is no era on screen, so the era caption disappears and the
+historical-basemaps attribution drops out of the credits — crediting a dataset the
+frame does not draw would be a false statement about where the picture came from.
+
+If they are ever wanted on by default, the fix is to clip the era polygons against
+the Natural Earth land mask so they cannot run through sea. That is real work and was
+not done.
+
+The rest of this section describes them as they are when enabled.
 
 ### Available data
 

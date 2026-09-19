@@ -69,11 +69,18 @@ def parse_arguments(p_arguments: list = None):
                           help='video bitrate in kbit/s; scales with the resolution by default')
     v_parser.add_argument('--no-title', action='store_true',
                           help='leave the opening title card off the film')
+    v_parser.add_argument('--no-cities', action='store_true',
+                          help='leave the landmark cities off the map')
+    v_parser.add_argument('--terrain', default='50m', choices=('50m', '10m', 'none'),
+                          help='terrain colouring under the map (default: 50m)')
 
     v_parser.add_argument('--preview', default=None, metavar='YEAR[,YEAR...]',
                           help='render a still frame for each year instead of an animation')
-    v_parser.add_argument('--no-borders', action='store_true',
-                          help='leave the period borders off the map')
+    v_parser.add_argument('--borders', action='store_true',
+                          help='draw the period country borders. Off by default: the '
+                               'historical outlines are digitised for continental maps '
+                               'and at the scale this film usually sits at they diverge '
+                               'from the real coastline, so they cut across water.')
     v_parser.add_argument('--prefetch-eras', action='store_true',
                           help='download and simplify every border era the data spans, then stop')
 
@@ -244,7 +251,12 @@ def main(p_arguments: list = None) -> int:
                 p_aspect=v_aspect, p_smoothing_years=v_arguments.smoothing_years)
 
             v_library = basemap_module.EraLibrary(v_configuration.__basemap_path__)
-            v_rasters = basemap_module.RasterCache(v_library)
+            v_terrain = None
+            if v_arguments.terrain != 'none':
+                v_terrain = basemap_module.TerrainImage(
+                    v_configuration.__basemap_path__, p_name=v_arguments.terrain)
+            v_rasters = basemap_module.RasterCache(
+                v_library, p_terrain=v_terrain, p_draw_borders=v_arguments.borders)
 
             v_schedule = None
             if not v_arguments.no_balloons:
@@ -259,6 +271,12 @@ def main(p_arguments: list = None) -> int:
                 v_kinship = extract.build_kinship_edges(
                     p_cohort=v_cohort, p_cache=v_cohort.__cache__,
                     p_place_index=v_place_index, p_fact_table=v_fact_table)
+
+            v_city_index = None
+            if not v_arguments.no_cities:
+                from . import cities as cities_module
+
+                v_city_index = cities_module.CityIndex(v_configuration.__basemap_path__)
 
             v_dots_per_inch, v_default_bitrate = c_resolutions[v_arguments.resolution]
 
@@ -280,7 +298,7 @@ def main(p_arguments: list = None) -> int:
                 p_raster_cache=v_rasters, p_output_path=v_configuration.__chart_path__,
                 p_filename=v_arguments.out,
                 p_balloon_schedule=v_schedule, p_kinship_edges=v_kinship,
-                p_title=v_title, p_subtitle=v_subtitle,
+                p_title=v_title, p_subtitle=v_subtitle, p_city_index=v_city_index,
                 p_dots_per_inch=v_dots_per_inch,
                 p_bitrate=v_arguments.bitrate or v_default_bitrate)
 
@@ -299,7 +317,7 @@ def main(p_arguments: list = None) -> int:
             from . import preview as preview_module
 
             v_library = None
-            if not v_arguments.no_borders:
+            if v_arguments.borders:
                 v_library = basemap_module.EraLibrary(v_configuration.__basemap_path__)
 
             v_years = [int(v_item.strip()) for v_item in v_arguments.preview.split(',') if len(v_item.strip()) > 0]
