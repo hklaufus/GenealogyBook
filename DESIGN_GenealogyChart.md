@@ -358,14 +358,40 @@ Panning and zooming then cost almost nothing and are perfectly smooth. Output vi
 `FuncAnimation` and the `ffmpeg` writer.
 
 **Balloons.** Annotation boxes with leader lines, appearing slightly before their
-date and fading out after. Each label picks its position from 8 candidate offsets
-around its point by least crowding. Concurrent balloons are capped (~6), prioritised
-by closeness to the start person, with the rest queued — otherwise a plague year
-becomes a wall of text.
+date and fading out after. Concurrent balloons are capped at 6, otherwise a plague
+year becomes a wall of text.
 
-**Kinship edges.** A fading line from the parents' marriage place to the child's
-birth place. Without this the result is a dot map; with it, it is a genealogy. This
-is the single highest-value visual element beyond the dots themselves.
+*As built:* four things the first version got wrong, all found by looking at rendered
+frames rather than at the code.
+
+1. **Slots are assigned before rendering, not per frame.** Choosing per frame makes
+   labels blink: an event that loses a contest one frame and wins the next flickers.
+   Each balloon now holds a slot for its whole lifetime.
+2. **Candidates are scored as rectangles, not points.** Two labels can be offset in
+   different directions and still overlap completely, because a name is far wider than
+   the gap between two candidate positions.
+3. **Two rings of candidates, not one.** Only about four long labels fit around a
+   single anchor, and a whole family baptised in one village needs more room.
+4. **Points and pixels must not be mixed.** Anchors and the frame come from matplotlib
+   in display *pixels*; font sizes and offsets are in *points*. Comparing them directly
+   understates every box by dpi/72 — a factor of 1.39 here — which is why labels kept
+   being placed half outside the frame however heavily that was penalised.
+
+Rather than queue the events that cannot get a slot, their **label** is dropped and
+their ring still rings at the right place and time. Queueing would show a label at a
+date the event did not happen. A label that would still be cut off by the frame edge is
+omitted for those frames and returns when the camera makes room.
+
+**Kinship edges.** A fading line showing descent. Without this the result is a dot
+map; with it, it is a genealogy.
+
+*As built, and changed on evidence:* the design said to draw from the parents'
+**marriage** place to the child's birth place. Measured on this database that gives
+132 candidate edges of which only **37** survive, because 95 children were born within
+a kilometre of where their parents married — most couples settle and stay, so the edge
+has no length to draw. Anchoring instead on the **parents' birth places** gives 288
+candidates and **172** usable edges, and says something more interesting: not where a
+family formed, but how far each generation started from the last.
 
 **Overlays.** Year readout, border-era label, generation legend, optionally a side
 panel listing currently living persons.
@@ -542,6 +568,9 @@ hours. To be measured, not assumed.
 | Drawing period borders at every zoom | at village scale they disagree with the coastline and mean little; they fade out below 6° instead (§4.7) |
 | Animating in projected metres via pyproj | the cached tiles are already equirectangular, so the film animates in plain longitude/latitude with the cos(latitude) correction folded into the camera's extents. Same result, one fewer moving part, and no per-frame reprojection either way |
 | Setting an axes aspect ratio in the renderer | `imshow` resets the axes aspect to `'equal'`, which letterboxes the map into a band. The correction belongs in the camera extents, and the image artists pass `aspect='auto'` |
+| Kinship edges from the parents' marriage place | measured: 37 usable edges, because most children are born where their parents settled. Parents' *birth* places give 172 and show generational movement instead (§4.8) |
+| Queueing events that cannot get a balloon slot | that would put a label at a date the event did not happen; the label is dropped and the event's ring still fires correctly |
+| Labelling every event | births, marriages and deaths only — labelling every residence and occupation as well buries the life events the film is about |
 
 ---
 
@@ -558,7 +587,9 @@ hours. To be measured, not assumed.
    borders and an era label; polities are named on the map.
 3. **Motion** — `timeline.py`, `trajectory.py`, `camera.py`, `render.py`; first full
    MP4, no balloons. **Done.** 1824 frames at 25 fps; ~0.25 s per frame.
-4. **Annotation** — balloons, collision avoidance, kinship edges, overlays.
+4. **Annotation** — balloons, collision avoidance, kinship edges, overlays. **Done.**
+   Labels restricted to life events (births, marriages, deaths); a generation legend
+   and a source-credit line added.
 5. **Polish** — colour and mark encoding, titles, credits, output settings.
 6. **Later, separately** — promote `grampsread/`, verified by `.tex` diff.
 

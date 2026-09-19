@@ -302,6 +302,23 @@ class TrajectorySet:
 
         return v_active
 
+    def get_events(self, p_categories: set = None) -> list:
+        """
+        The placed events, optionally limited to certain categories.
+
+        Labels default to the life events - births, marriages, deaths - because those
+        are what a viewer is looking for. Labelling every recorded residence and
+        occupation as well would bury them.
+
+        :param p_categories: set of extract.c_category_* values, or None for all
+        :return: list[dict]
+        """
+
+        if p_categories is None:
+            return self.__events__
+
+        return [v_event for v_event in self.__events__ if v_event['category'] in p_categories]
+
     def get_events_between(self, p_from: float, p_to: float) -> list:
         """
         Placed events falling in a time window.
