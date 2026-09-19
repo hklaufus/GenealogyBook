@@ -18,6 +18,9 @@ from . import report as report_module
 c_geocoder_cache_name: str = 'nominatim_cache.json'
 c_fact_table_name: str = 'facts.csv'
 
+# The figure is a fixed 12.8 x 7.2 inches, so resolution is a matter of dots per inch
+c_resolutions: dict = {'720p': (100, 4000), '1080p': (150, 8000), '1440p': (200, 14000)}
+
 
 def parse_arguments(p_arguments: list = None):
     """
@@ -60,6 +63,12 @@ def parse_arguments(p_arguments: list = None):
                           help='leave the event labels off the film')
     v_parser.add_argument('--no-kinship', action='store_true',
                           help='leave the descent lines off the film')
+    v_parser.add_argument('--resolution', default='720p', choices=('720p', '1080p', '1440p'),
+                          help='output resolution (default: 720p)')
+    v_parser.add_argument('--bitrate', type=int, default=None,
+                          help='video bitrate in kbit/s; scales with the resolution by default')
+    v_parser.add_argument('--no-title', action='store_true',
+                          help='leave the opening title card off the film')
 
     v_parser.add_argument('--preview', default=None, metavar='YEAR[,YEAR...]',
                           help='render a still frame for each year instead of an animation')
@@ -251,11 +260,29 @@ def main(p_arguments: list = None) -> int:
                     p_cohort=v_cohort, p_cache=v_cohort.__cache__,
                     p_place_index=v_place_index, p_fact_table=v_fact_table)
 
+            v_dots_per_inch, v_default_bitrate = c_resolutions[v_arguments.resolution]
+
+            v_title = ''
+            v_subtitle = ''
+            if not v_arguments.no_title:
+                v_subject = v_cohort.get_member(
+                    cohort_module.get_start_person_handle(v_configuration.__start_person_id__, v_cursor))
+                v_title = v_configuration.__title__
+                v_first, v_last = v_fact_table.get_year_range()
+                v_subtitle = f'{v_first} - {v_last}'
+                if v_subject is not None:
+                    v_person = v_cohort.__cache__.get_person(v_subject.__handle__)
+                    v_subtitle = (f'{v_person.__given_names__} {v_person.__surname__}'
+                                  f'  ·  {v_first} - {v_last}')
+
             v_path = render_module.render_animation(
                 p_timeline=v_timeline, p_camera=v_camera, p_trajectory_set=v_trajectories,
                 p_raster_cache=v_rasters, p_output_path=v_configuration.__chart_path__,
                 p_filename=v_arguments.out,
-                p_balloon_schedule=v_schedule, p_kinship_edges=v_kinship)
+                p_balloon_schedule=v_schedule, p_kinship_edges=v_kinship,
+                p_title=v_title, p_subtitle=v_subtitle,
+                p_dots_per_inch=v_dots_per_inch,
+                p_bitrate=v_arguments.bitrate or v_default_bitrate)
 
             print('')
             print('=== Animation ===')

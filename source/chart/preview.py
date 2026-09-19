@@ -12,6 +12,7 @@ import numpy
 
 from . import extract
 from . import geo
+from . import palette
 
 # A still would usually be empty on an exact year, so gather what happened around it
 c_window_years: int = 2
@@ -28,13 +29,9 @@ c_figure_dots_per_inch: int = 110
 c_label_limit: int = 8
 c_polity_label_limit: int = 6
 
-c_category_colours: dict = {
-    extract.c_category_vital: '#1f6feb',
-    extract.c_category_family: '#bf3989',
-    extract.c_category_education: '#1a7f5a',
-    extract.c_category_profession: '#9a6700',
-    extract.c_category_residence: '#57606a',
-    extract.c_category_other: '#8b949e'}
+# Shared with the film, so a still and a frame never disagree about what a colour
+# means. Validated in palette.py.
+c_category_colours: dict = palette.c_category_colours
 
 
 def select_rows(p_fact_table, p_year: int, p_window: int = c_window_years) -> list:
@@ -147,11 +144,11 @@ def render_still(p_year: int, p_fact_table, p_cohort, p_output_path: str,
     v_axes = v_figure.add_subplot(1, 1, 1, projection=ccrs.Mercator())
     v_axes.set_extent(v_extent, crs=ccrs.PlateCarree())
 
-    v_axes.add_feature(cfeature.OCEAN.with_scale('10m'), facecolor='#dfe9f3')
-    v_axes.add_feature(cfeature.LAND.with_scale('10m'), facecolor='#f6f3ee')
-    v_axes.add_feature(cfeature.LAKES.with_scale('10m'), facecolor='#dfe9f3', alpha=0.8)
-    v_axes.add_feature(cfeature.RIVERS.with_scale('10m'), edgecolor='#b9cbdd', linewidth=0.4)
-    v_axes.coastlines(resolution='10m', color='#8d99a4', linewidth=0.5)
+    v_axes.add_feature(cfeature.OCEAN.with_scale('10m'), facecolor=palette.c_surface_water)
+    v_axes.add_feature(cfeature.LAND.with_scale('10m'), facecolor=palette.c_surface_land)
+    v_axes.add_feature(cfeature.LAKES.with_scale('10m'), facecolor=palette.c_surface_water, alpha=0.8)
+    v_axes.add_feature(cfeature.RIVERS.with_scale('10m'), edgecolor=palette.c_river, linewidth=0.4)
+    v_axes.coastlines(resolution='10m', color=palette.c_coast, linewidth=0.5)
 
     # Period borders rather than today's. Held at the nearest preceding snapshot, never
     # interpolated, and labelled on the frame so the map does not overclaim.
@@ -176,7 +173,7 @@ def render_still(p_year: int, p_fact_table, p_cohort, p_output_path: str,
         v_axes.scatter(
             v_row['longitude'], v_row['latitude'],
             s=float(v_row['coord_radius_km']) * 6.0,
-            color=c_category_colours.get(v_row['event_category'], '#8b949e'),
+            color=c_category_colours.get(v_row['event_category'], palette.c_category_other),
             alpha=0.10, linewidths=0, transform=ccrs.PlateCarree(), zorder=2)
 
     for v_category, v_colour in c_category_colours.items():
@@ -234,7 +231,7 @@ def render_still(p_year: int, p_fact_table, p_cohort, p_output_path: str,
             xy=(v_row['longitude'], v_row['latitude']),
             xycoords=ccrs.PlateCarree()._as_mpl_transform(v_axes),
             xytext=(6, 5), textcoords='offset points',
-            fontsize=8, color='#24292f',
+            fontsize=8, color=palette.c_ink,
             bbox=dict(boxstyle='round,pad=0.25', facecolor='white', alpha=0.75, linewidth=0),
             annotation_clip=True, zorder=5)
 

@@ -396,8 +396,33 @@ family formed, but how far each generation started from the last.
 **Overlays.** Year readout, border-era label, generation legend, optionally a side
 panel listing currently living persons.
 
-Colour and mark encoding (generation ramp, branch, precision) to be settled when
-`render.py` is written, against the `dataviz` guidance rather than invented ad hoc.
+**Colour, as built in milestone 5 — computed, not chosen.** The palette lives in
+`palette.py` and was validated against the light land surface the marks actually sit
+on, using all-pairs comparison (a map, not a bar chart: two marks can land next to
+each other anywhere). The original hand-picked palette **failed**: `residence` and
+`other` sat below the chroma floor and read as grey, `other` missed contrast, and
+`education`/`residence` failed the hard normal-vision gate at ΔE 11.7.
+
+The channels are now split so they cannot be confused:
+
+| Channel | Encoding | Why |
+|---|---|---|
+| event rings | 4 chromatic hues + a neutral "other" | identity |
+| people | achromatic grey ramp | depth in time, never competes with a ring |
+| descent | neutral ink, low opacity | background structure |
+| migration | one reserved hue inside the validated set | a structural line that is also an event |
+
+Validated result for the five chromatic slots, all pairs, on `#f6f3ee`: worst
+normal-vision ΔE **15.2** (floor 15.0), worst min(protan, deutan) ΔE **12.2** (target
+8.0), every slot inside the lightness band and above the chroma floor, contrast ≥ 3.3.
+
+Two consequences worth recording. **Six mutually distinguishable hues do not exist on
+this surface** — the search bottoms out at five — so `education` and `profession` fold
+into one "work, study" slot and anything else folds into a neutral "other" rather than
+getting a generated hue. And **thirteen generations cannot have thirteen readable
+steps**: that needs ΔL ≥ 0.06 per step and there is only 0.32 of usable range above the
+contrast floor, so the generation ramp is a gradient showing direction, not a scale to
+read a number off, and the legend says as much.
 
 ### 4.9 `__main__.py` — CLI
 
@@ -540,11 +565,16 @@ who have no death event. Both were considered and rejected as blunter than the f
 Coarse and contested for early modern Central Europe. Mitigated by honest rendering
 (§5) rather than solved.
 
-### 7.5 Render time
+### 7.5 Render time — measured, then fixed
 
-~1830 frames. With the pre-rendered raster approach the per-frame cost is dominated
-by the point and label artists, so a full render should land in minutes rather than
-hours. To be measured, not assumed.
+Measured at milestone 3: 885 s for 1828 frames. Milestone 4's labels pushed it higher.
+
+The cause was that matplotlib resamples whatever array it is given down to the axes
+size on **every** draw, so passing the whole 2600 px tile cost the same whether the
+camera showed a continent or a village — and that dominated the frame. Milestone 5
+slices the tile to the visible window first, with a margin, quantised to 64 px so a
+slow pan reuses one slice for many frames. Measured on the same 80-frame range: **24 s
+before, 13 s after.**
 
 ---
 
@@ -590,7 +620,10 @@ hours. To be measured, not assumed.
 4. **Annotation** — balloons, collision avoidance, kinship edges, overlays. **Done.**
    Labels restricted to life events (births, marriages, deaths); a generation legend
    and a source-credit line added.
-5. **Polish** — colour and mark encoding, titles, credits, output settings.
+5. **Polish** — colour and mark encoding, titles, credits, output settings. **Done.**
+   Validated palette in `palette.py`, shared by the film and the stills; opening title
+   card; category legend; `--resolution` and `--bitrate`; and the tile-crop performance
+   fix below.
 6. **Later, separately** — promote `grampsread/`, verified by `.tex` diff.
 
 Milestone 1 is deliberately small and de-risks the rest.

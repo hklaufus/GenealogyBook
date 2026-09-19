@@ -14,6 +14,7 @@ import numpy
 from matplotlib.collections import LineCollection
 
 from . import balloon as balloon_module
+from . import palette
 
 
 c_figure_size_inches: tuple = (12.8, 7.2)   # 16:9
@@ -25,9 +26,17 @@ c_bitrate: int = 4000
 # and a hard cut there would look like a glitch rather than like history.
 c_tile_fade_frames: int = 8
 
-c_background: str = '#dfe9f3'
-c_text_colour: str = '#24292f'
-c_muted_colour: str = '#57606a'
+# How much of the tile beyond the visible frame to keep, and how coarsely the crop
+# window is quantised, so a slow pan reuses one slice for many frames
+c_crop_margin: float = 0.25
+c_crop_quantum: int = 64
+
+c_title_hold_seconds: float = 2.5
+c_title_fade_seconds: float = 2.0
+
+c_background: str = palette.c_surface_water
+c_text_colour: str = palette.c_ink
+c_muted_colour: str = palette.c_ink_muted
 
 # An event stays visible for a moment after it happens, as a ring that expands and fades
 c_event_window_years: float = 2.5
@@ -35,7 +44,7 @@ c_event_ring_base: float = 90.0
 c_event_ring_growth: float = 900.0
 
 c_person_marker_size: float = 44.0
-c_migration_colour: str = '#bf3989'
+c_migration_colour: str = palette.c_migration
 c_migration_width: float = 1.3
 c_arc_bulge: float = 0.18
 c_arc_points: int = 24
@@ -43,21 +52,32 @@ c_arc_points: int = 24
 # A kinship edge runs from where a couple married to where their child was born. It is
 # drawn more quietly than a migration: descent is the background of the film, movement
 # is the event in it.
-c_kinship_colour: str = '#1a7f5a'
+c_kinship_colour: str = palette.c_descent
 c_kinship_width: float = 0.9
 c_kinship_draw_years: float = 2.0
 c_kinship_fade_years: float = 3.0
 c_kinship_alpha: float = 0.45
 
 c_balloon_font_size: float = 8.5
-c_balloon_text_colour: str = '#1c2128'
-c_balloon_face_colour: str = '#ffffff'
-c_balloon_leader_colour: str = '#57606a'
+c_balloon_text_colour: str = palette.c_label_ink
+c_balloon_face_colour: str = palette.c_label_face
+c_balloon_leader_colour: str = palette.c_ink_muted
 
 # A label must be at least this much inside the frame to be worth drawing at all
 c_balloon_minimum_visible: float = 0.92
 
-c_generation_colourmap: str = 'cividis'
+# Built from the achromatic ramp in palette.py rather than a stock colormap: the
+# stock ones either run too light to read on this surface or carry a hue that
+# competes with the event rings.
+def get_generation_colourmap():
+    """
+    A colormap built from the validated achromatic ramp.
+
+    :return: matplotlib colormap
+    """
+
+    return matplotlib.colors.LinearSegmentedColormap.from_list(
+        'generation', palette.c_generation_ramp)
 
 c_credit_text: str = ('Boundaries: historical-basemaps (GPL-3.0)  ·  '
                       'Geography: Natural Earth  ·  Geocoding: OpenStreetMap (ODbL)')
@@ -124,17 +144,29 @@ class Animator:
     __era_text__ = None
     __status_text__ = None
 
+    __tile_image__ = None
+    __tile_extent__: list = None
+    __tile_window__: tuple = None
+
     __balloon_schedule__ = None
     __balloon_artists__: list = None
     __balloon_offsets__: dict = None
     __kinship_edges__: list = None
     __kinship_lines__ = None
 
+    __title__: str = ''
+    __subtitle__: str = ''
+    __title_artists__: list = None
+    __dots_per_inch__: int = c_figure_dots_per_inch
+    __bitrate__: int = c_bitrate
+
     __generation_range__: tuple = None
     __last_log_time__: float = 0.0
 
     def __init__(self, p_timeline, p_camera, p_trajectory_set, p_raster_cache, p_aspect: float,
-                 p_balloon_schedule=None, p_kinship_edges: list = None):
+                 p_balloon_schedule=None, p_kinship_edges: list = None,
+                 p_title: str = '', p_subtitle: str = '',
+                 p_dots_per_inch: int = c_figure_dots_per_inch, p_bitrate: int = c_bitrate):
         self.__timeline__ = p_timeline
         self.__camera__ = p_camera
         self.__trajectories__ = p_trajectory_set
@@ -143,6 +175,10 @@ class Animator:
         self.__balloon_schedule__ = p_balloon_schedule
         self.__kinship_edges__ = p_kinship_edges if p_kinship_edges is not None else []
         self.__balloon_offsets__ = {}
+        self.__title__ = p_title
+        self.__subtitle__ = p_subtitle
+        self.__dots_per_inch__ = p_dots_per_inch
+        self.__bitrate__ = p_bitrate
         self.__generation_range__ = p_trajectory_set.get_generation_range()
 
         self.__build_figure__()
@@ -154,7 +190,7 @@ class Animator:
         :return: None
         """
 
-        self.__figure__ = plt.figure(figsize=c_figure_size_inches, dpi=c_figure_dots_per_inch)
+        self.__figure__ = plt.figure(figsize=c_figure_size_inches, dpi=self.__dots_per_inch__)
         self.__figure__.patch.set_facecolor(c_background)
 
         self.__axes__ = self.__figure__.add_axes([0.0, 0.0, 1.0, 1.0])
@@ -191,7 +227,7 @@ class Animator:
             [], [], s=[], facecolors='none', edgecolors=[], linewidths=1.4, zorder=5)
 
         self.__verified_scatter__ = self.__axes__.scatter(
-            [], [], s=c_person_marker_size, c=[], cmap=c_generation_colourmap,
+            [], [], s=c_person_marker_size, c=[], cmap=get_generation_colourmap(),
             vmin=self.__generation_range__[0], vmax=self.__generation_range__[1],
             edgecolors='white', linewidths=0.5, zorder=6)
 
@@ -225,9 +261,77 @@ class Animator:
             self.__balloon_artists__.append(v_annotation)
 
         self.__build_legend__()
+        self.__build_title__()
 
         self.__figure__.text(
             0.982, 0.028, c_credit_text, fontsize=7, color=c_muted_colour, ha='right', va='bottom')
+
+    def __build_title__(self) -> None:
+        """
+        An opening card that fades out, so the film says what it is before it starts.
+
+        :return: None
+        """
+
+        self.__title_artists__ = []
+
+        if len(self.__title__) == 0:
+            return
+
+        self.__title_artists__.append(self.__figure__.text(
+            0.5, 0.56, self.__title__, fontsize=34, color=c_text_colour,
+            ha='center', va='bottom', weight='light', zorder=20))
+
+        if len(self.__subtitle__) > 0:
+            self.__title_artists__.append(self.__figure__.text(
+                0.5, 0.50, self.__subtitle__, fontsize=13, color=c_muted_colour,
+                ha='center', va='top', zorder=20))
+
+    def __set_title__(self, p_frame: int) -> None:
+        """
+        Fades the opening card out over the first few seconds.
+
+        :param p_frame:
+        :return: None
+        """
+
+        if (self.__title_artists__ is None) or (len(self.__title_artists__) == 0):
+            return
+
+        v_hold = self.__timeline__.get_frames_per_second() * c_title_hold_seconds
+        v_fade = self.__timeline__.get_frames_per_second() * c_title_fade_seconds
+
+        if p_frame <= v_hold:
+            v_alpha = 1.0
+        elif p_frame >= v_hold + v_fade:
+            v_alpha = 0.0
+        else:
+            v_alpha = 1.0 - (p_frame - v_hold) / v_fade
+
+        for v_artist in self.__title_artists__:
+            v_artist.set_alpha(v_alpha)
+            v_artist.set_visible(v_alpha > 0.0)
+
+    def __build_category_legend__(self) -> None:
+        """
+        Names what the ring colours mean.
+
+        Identity carried by colour alone is not identity, so the film says which hue is
+        a birth and which a marriage rather than leaving the viewer to infer it.
+
+        :return: None
+        """
+
+        v_x = 0.822
+        v_y = 0.235
+
+        for v_label, v_colour in palette.c_legend_entries:
+            self.__figure__.text(v_x + 0.016, v_y, v_label, fontsize=7.5,
+                                 color=c_muted_colour, ha='left', va='center')
+            self.__figure__.patches.append(plt.Circle(
+                (v_x, v_y), radius=0.0052, transform=self.__figure__.transFigure,
+                facecolor='none', edgecolor=v_colour, linewidth=1.3, zorder=10))
+            v_y = v_y - 0.026
 
     def __build_legend__(self) -> None:
         """
@@ -243,16 +347,21 @@ class Animator:
 
         v_axes = self.__figure__.add_axes([0.822, 0.075, 0.160, 0.013])
         v_axes.imshow(numpy.linspace(0.0, 1.0, 256).reshape(1, -1),
-                      cmap=c_generation_colourmap, aspect='auto')
+                      cmap=get_generation_colourmap(), aspect='auto')
         v_axes.set_xticks([])
         v_axes.set_yticks([])
         for v_spine in v_axes.spines.values():
             v_spine.set_visible(False)
 
+        # A gradient, not a scale: thirteen generations cannot be given thirteen
+        # readable steps in the lightness range that stays legible on this map, so the
+        # ramp shows direction and the ends are labelled
         self.__figure__.text(0.822, 0.098, f'generation {v_low}', fontsize=7.5,
                              color=c_muted_colour, ha='left', va='bottom')
         self.__figure__.text(0.982, 0.098, f'{v_high}', fontsize=7.5,
                              color=c_muted_colour, ha='right', va='bottom')
+
+        self.__build_category_legend__()
 
     def __update_basemap__(self, p_moment: float, p_extent: list) -> int:
         """
@@ -278,10 +387,12 @@ class Animator:
             else:
                 self.__fade_counter__ = 0
 
-            self.__current_image__.set_data(v_image)
-            self.__current_image__.set_extent([v_tile_extent[0], v_tile_extent[1],
-                                               v_tile_extent[2], v_tile_extent[3]])
+            self.__tile_image__ = v_image
+            self.__tile_extent__ = list(v_tile_extent)
+            self.__tile_window__ = None
             self.__current_tile__ = v_key
+
+        self.__crop_tile_to_view__(p_extent)
 
         if self.__fade_counter__ > 0:
             self.__current_image__.set_alpha(1.0 - self.__fade_counter__ / c_tile_fade_frames)
@@ -291,6 +402,57 @@ class Animator:
             self.__previous_image__.set_alpha(0.0)
 
         return v_era
+
+    def __crop_tile_to_view__(self, p_extent: list) -> None:
+        """
+        Hands matplotlib only the part of the tile that is actually on screen.
+
+        A tile is 2600 pixels wide and the camera often shows a tenth of it, but
+        matplotlib resamples whatever array it is given down to the axes size on every
+        draw. Passing the whole tile therefore costs the same whether the camera is
+        showing a continent or a village, and that cost dominates the frame. Slicing
+        first makes the resample proportional to what is visible.
+
+        The window is quantised so that small camera movements reuse the same slice
+        instead of re-uploading the array every frame.
+        """
+
+        if self.__tile_image__ is None:
+            return
+
+        v_height, v_width = self.__tile_image__.shape[0], self.__tile_image__.shape[1]
+        v_west, v_east, v_south, v_north = self.__tile_extent__
+
+        v_span_x = max(v_east - v_west, 1e-9)
+        v_span_y = max(v_north - v_south, 1e-9)
+
+        # A margin, so a slow pan does not need a new slice every frame
+        v_margin_x = (p_extent[1] - p_extent[0]) * c_crop_margin
+        v_margin_y = (p_extent[3] - p_extent[2]) * c_crop_margin
+
+        v_left = (p_extent[0] - v_margin_x - v_west) / v_span_x * v_width
+        v_right = (p_extent[1] + v_margin_x - v_west) / v_span_x * v_width
+        # Image rows run north to south
+        v_top = (v_north - (p_extent[3] + v_margin_y)) / v_span_y * v_height
+        v_bottom = (v_north - (p_extent[2] - v_margin_y)) / v_span_y * v_height
+
+        v_left = int(max(0, min(v_width - 1, v_left)) // c_crop_quantum * c_crop_quantum)
+        v_top = int(max(0, min(v_height - 1, v_top)) // c_crop_quantum * c_crop_quantum)
+        v_right = int(min(v_width, (max(v_left + c_crop_quantum, v_right) // c_crop_quantum + 1) * c_crop_quantum))
+        v_bottom = int(min(v_height, (max(v_top + c_crop_quantum, v_bottom) // c_crop_quantum + 1) * c_crop_quantum))
+
+        v_window = (v_left, v_top, v_right, v_bottom)
+        if v_window == self.__tile_window__:
+            return
+
+        self.__tile_window__ = v_window
+
+        self.__current_image__.set_data(self.__tile_image__[v_top:v_bottom, v_left:v_right])
+        self.__current_image__.set_extent([
+            v_west + v_left / v_width * v_span_x,
+            v_west + v_right / v_width * v_span_x,
+            v_north - v_bottom / v_height * v_span_y,
+            v_north - v_top / v_height * v_span_y])
 
     def draw_frame(self, p_frame: int):
         """
@@ -327,6 +489,7 @@ class Animator:
             f'{len(v_positions)} people on the map'
             + (f'  ·  {len(v_unverified)} on unverified coordinates' if len(v_unverified) > 0 else ''))
 
+        self.__set_title__(p_frame)
         self.__log_progress__(p_frame)
 
         return ((self.__current_image__, self.__previous_image__, self.__verified_scatter__,
@@ -480,7 +643,7 @@ class Animator:
         if p_filled:
             p_scatter.set_array(v_generations)
         else:
-            v_colourmap = plt.get_cmap(c_generation_colourmap)
+            v_colourmap = get_generation_colourmap()
             v_low, v_high = self.__generation_range__
             v_span = max(v_high - v_low, 1)
             p_scatter.set_edgecolors([v_colourmap((v_generation - v_low) / v_span)
@@ -502,8 +665,6 @@ class Animator:
             self.__event_scatter__.set_edgecolors(numpy.empty((0, 4)))
             return
 
-        from . import preview
-
         v_offsets = []
         v_sizes = []
         v_colours = []
@@ -512,8 +673,7 @@ class Animator:
             v_offsets.append([v_event['longitude'], v_event['latitude']])
             v_sizes.append(c_event_ring_base + c_event_ring_growth * (1.0 - v_freshness))
 
-            v_colour = matplotlib.colors.to_rgba(
-                preview.c_category_colours.get(v_event['category'], '#8b949e'))
+            v_colour = matplotlib.colors.to_rgba(palette.get_category_colour(v_event['category']))
             v_colours.append((v_colour[0], v_colour[1], v_colour[2], v_freshness))
 
         self.__event_scatter__.set_offsets(numpy.array(v_offsets))
@@ -581,12 +741,12 @@ class Animator:
             self.__figure__, self.draw_frame, frames=v_frames, blit=False, interval=1000 / v_frames_per_second)
 
         v_writer = manimation.FFMpegWriter(
-            fps=v_frames_per_second, bitrate=c_bitrate,
+            fps=v_frames_per_second, bitrate=self.__bitrate__,
             metadata={'title': 'GenealogyChart', 'comment': 'Boundaries: historical-basemaps (GPL-3.0). '
                                                             'Physical geography: Natural Earth.'})
 
         v_started = time.monotonic()
-        v_animation.save(str(p_path), writer=v_writer, dpi=c_figure_dots_per_inch)
+        v_animation.save(str(p_path), writer=v_writer, dpi=self.__dots_per_inch__)
         plt.close(self.__figure__)
 
         logging.info(f'Wrote {p_path} in {time.monotonic() - v_started:.0f} seconds')
@@ -596,7 +756,10 @@ class Animator:
 
 def render_animation(p_timeline, p_camera, p_trajectory_set, p_raster_cache,
                      p_output_path: str, p_filename: str = 'chart.mp4',
-                     p_balloon_schedule=None, p_kinship_edges: list = None) -> str:
+                     p_balloon_schedule=None, p_kinship_edges: list = None,
+                     p_title: str = '', p_subtitle: str = '',
+                     p_dots_per_inch: int = c_figure_dots_per_inch,
+                     p_bitrate: int = c_bitrate) -> str:
     """
     Convenience entry point.
 
@@ -616,6 +779,8 @@ def render_animation(p_timeline, p_camera, p_trajectory_set, p_raster_cache,
     v_animator = Animator(
         p_timeline=p_timeline, p_camera=p_camera, p_trajectory_set=p_trajectory_set,
         p_raster_cache=p_raster_cache, p_aspect=v_aspect,
-        p_balloon_schedule=p_balloon_schedule, p_kinship_edges=p_kinship_edges)
+        p_balloon_schedule=p_balloon_schedule, p_kinship_edges=p_kinship_edges,
+        p_title=p_title, p_subtitle=p_subtitle,
+        p_dots_per_inch=p_dots_per_inch, p_bitrate=p_bitrate)
 
     return v_animator.write(str(Path(p_output_path).joinpath(p_filename)))

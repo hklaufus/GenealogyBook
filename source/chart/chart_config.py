@@ -14,6 +14,7 @@ class ChartConfig:
     working unchanged.
     """
 
+    __title__: str = ''
     __start_person_id__: str = None
     __language__: str = 'nl'
     __database_path__: str = '../db/sqlite.db'
@@ -66,6 +67,7 @@ class ChartConfig:
         v_dom = mdm.parse(p_file_name)
 
         # Shared with the book
+        self.__title__ = self.__get_config_value(v_dom, 'Title', self.__title__)
         self.__start_person_id__ = self.__get_config_value(v_dom, 'StartPersonId', self.__start_person_id__)
         self.__language__ = self.__get_config_value(v_dom, 'Language', self.__language__)
 
