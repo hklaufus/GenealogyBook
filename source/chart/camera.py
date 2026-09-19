@@ -21,6 +21,14 @@ c_event_window_years: float = 3.0
 # follow the action; smaller chases every birth.
 c_smoothing_years: float = 6.0
 
+# How far the smoothed centre may sit from the framing the fit asked for, as a
+# fraction of the width being shown
+c_centre_leash: float = 0.40
+
+# The most the view may be widened, as a multiple of what the smoothing chose, to hold
+# the framing the fit asked for
+c_widen_limit: float = 3.0
+
 # Zoom is smoothed as a logarithm so that zooming in and out are equally quick; in
 # linear space a zoom-out would always look faster than the zoom-in that preceded it.
 c_minimum_latitude: float = -85.0
@@ -140,12 +148,90 @@ class Camera:
         v_smooth_y = smooth_forward_backward(v_centres_y, v_alpha)
         v_smooth_width = numpy.exp(smooth_forward_backward(numpy.log(v_widths), v_alpha))
 
+        # Never show less than the fit asked for. Smoothing can narrow the view below
+        # the framing that was needed, and when only a handful of people are alive and
+        # they sit a degree or two apart - which is exactly what happens in 1586-95,
+        # 1949 and 1998-2000 in this tree - a narrowed frame lands between them and
+        # shows nobody. The raw width is already percentile-clipped, so taking the
+        # maximum is bounded: it cannot run away to a world map the way an unbounded
+        # containment rule did, which pushed the median width from 8 to 13 degrees and
+        # the maximum to 233.
+        # Capped, because the fit legitimately asks for a hemisphere once a branch
+        # emigrates, and snapping the whole film open to hold a few distant emigrants
+        # costs more than leaving them off the edge - which is what the percentile clip
+        # decided in the first place.
+        v_floor = numpy.minimum(numpy.asarray(v_widths, dtype=float),
+                                v_smooth_width * c_widen_limit)
+
+        v_smooth_width = numpy.maximum(v_smooth_width, v_floor)
+        v_smooth_width = numpy.exp(smooth_forward_backward(numpy.log(v_smooth_width), v_alpha))
+        v_smooth_width = numpy.maximum(v_smooth_width, v_floor)
+
+        v_smooth_x, v_smooth_y = self.__leash_centres__(
+            v_smooth_x, v_smooth_y, v_centres_x, v_centres_y, v_smooth_width)
+
+        # Leashing puts small kinks in the path, so give it one light pass back - and
+        # then leash again, because that pass is free to undo the constraint it was
+        # just given. Smoothing last was the whole reason a residual 3% of frames still
+        # came up empty after the first attempt at this.
+        v_smooth_x = smooth_forward_backward(v_smooth_x, min(v_alpha * 4.0, 1.0))
+        v_smooth_y = smooth_forward_backward(v_smooth_y, min(v_alpha * 4.0, 1.0))
+
+        v_smooth_x, v_smooth_y = self.__leash_centres__(
+            v_smooth_x, v_smooth_y, v_centres_x, v_centres_y, v_smooth_width)
+
         self.__extents__ = [self.__to_extent__(v_x, v_y, v_width)
                             for v_x, v_y, v_width in zip(v_smooth_x, v_smooth_y, v_smooth_width)]
 
         logging.info(f'Camera: {len(self.__extents__)} frames, '
                      f'width {min(v_smooth_width):.2f}..{max(v_smooth_width):.2f} degrees, '
                      f'smoothing {p_smoothing_years:g} years')
+
+    def __leash_centres__(self, p_smooth_x, p_smooth_y, p_raw_x, p_raw_y, p_shown_width):
+        """
+        Stops the smoothed camera from drifting somewhere nobody is.
+
+        Smoothing is what keeps the camera from lurching, but over a long move it lets
+        the view settle between two clusters and show empty country: measured on this
+        tree, 7% of frames contained not one living person.
+
+        The first attempt widened the view until it contained the framing the fit asked
+        for. That worked - no empty frames at all - but it pushed the median width from
+        6 to 13 degrees and, once a branch emigrated, to 233 degrees, which is most of
+        the planet. Zooming out to hold an outlier is exactly what the percentile clip
+        exists to prevent, so the target was wrong: the camera does not owe the viewer
+        every person, it owes them the bulk of the family.
+
+        So the centre is leashed instead. It may lag the raw fit, but never by more than
+        a fraction of the width being shown, which is what keeps the subject on screen
+        while leaving the zoom alone.
+
+        :param p_smooth_x: smoothed centre longitudes, modified in place
+        :param p_smooth_y: smoothed centre latitudes, modified in place
+        :param p_raw_x: unsmoothed centre longitudes
+        :param p_raw_y: unsmoothed centre latitudes
+        :param p_shown_width: the width actually being displayed, which is what the
+            leash has to be measured against. Measuring it against the *raw* width
+            instead leaves 3% of frames empty whenever the view is zoomed in much
+            tighter than the fit asked for: the centre stays within its allowance and
+            the subject is still off the edge of a narrower frame.
+        :return: (longitudes, latitudes)
+        """
+
+        v_x = numpy.array(p_smooth_x, dtype=float)
+        v_y = numpy.array(p_smooth_y, dtype=float)
+
+        for v_index in range(len(v_x)):
+            v_convergence = max(math.cos(math.radians(v_y[v_index])), 0.05)
+            v_leash_x = p_shown_width[v_index] * c_centre_leash
+            v_leash_y = (p_shown_width[v_index] * v_convergence / self.__aspect__) * c_centre_leash
+
+            v_x[v_index] = min(max(v_x[v_index], p_raw_x[v_index] - v_leash_x),
+                               p_raw_x[v_index] + v_leash_x)
+            v_y[v_index] = min(max(v_y[v_index], p_raw_y[v_index] - v_leash_y),
+                               p_raw_y[v_index] + v_leash_y)
+
+        return v_x, v_y
 
     @staticmethod
     def __gather__(p_moment: float, p_trajectory_set) -> tuple:

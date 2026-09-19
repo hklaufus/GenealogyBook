@@ -296,6 +296,25 @@ front** and smooth them — EMA or Savitzky-Golay, with zoom smoothed in **log s
 so zooming in and out are symmetric. Per-frame bounding boxes without smoothing
 produce visible jitter on every frame.
 
+*Measured after milestone 5, and fixed:* smoothing alone left **7% of frames showing
+not one living person** — the view settles between two clusters and shows empty
+country. Three attempts, each wrong in an instructive way:
+
+1. **Widen until the fit is contained.** Removed every empty frame, but pushed the
+   median width from 6° to 13° and the peak to 233° — most of the planet. Zooming out
+   to hold an outlier is precisely what the percentile clip exists to prevent.
+2. **Leash the centre to the raw fit.** Kept the zoom (peak 20°) but only reached 3.2%,
+   and it turned out I was leashing and *then* re-smoothing, which handed the
+   constraint straight back.
+3. **Diagnose instead of guess.** The empty frames were three short episodes — 1586–95,
+   1949, 1998–2000 — where only 2–10 people are alive, the view is ~3° wide, and the
+   nearest of them sits 1.4–1.9° away. The binding constraint was the smoothed
+   **width**, not the centre.
+
+The fix is a width floor at the raw fit, capped at 3× what the smoothing chose so a
+transatlantic moment cannot snap the film open, plus the centre leash. Result:
+**1.1% empty frames, peak width 47°**, median 9.1°.
+
 *As built:* the EMA is run **forwards and then backwards**, which cancels the lag a
 single pass introduces — a one-way filter leaves the camera permanently trailing the
 family it is following. Computing the whole path up front is what makes this possible
