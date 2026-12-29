@@ -90,49 +90,7 @@ class PersonChapter:
         # Add note(s)
         v_note_text: str = ''
         for v_note in p_image_notes:
-            v_text = v_note.get_text()
-
-            v_pos_1 = v_text.find("http")
-            # Check whether the note contains a web address
-            if v_pos_1 >= 0:  # 202303113
-                # ...it does, first find '//'..
-                v_pos_2 = v_text.find('//')+2
-
-                # ...find the end of the web address
-                v_pos_4 = v_pos_2
-                while (v_pos_4 < len(v_text)) and (not v_text[v_pos_4].isspace()):
-                    v_pos_4 = v_pos_4 + 1
-
-                # ...within the web address, find the first '/' after '//' if it exists
-                v_pos_3 = v_text.find('/', v_pos_2)
-                if (v_pos_3 < 0) or (v_pos_3 > v_pos_4):
-                    v_pos_3 = v_pos_4
-
-                v_full_web_address = v_text[v_pos_1:v_pos_4]
-                v_short_web_address = v_text[v_pos_2:v_pos_3]  # "<WebLink>"
-
-                # Debug logging
-                logging.debug(f"v_full_web_address: {v_full_web_address}")
-                logging.debug(f"v_short_web_address: {v_short_web_address}")
-
-                # Within the argument of another command, % and # must be escaped in the web address
-                v_link = r'\href{' + v_full_web_address.replace('%', r'\%').replace('#', r'\#') + '}{' + latex.escape_text(v_short_web_address) + r'}' + r'\par '
-
-                if v_pos_1 == 0:
-                    # ...and create a link to the source...
-                    v_text = r'Link to source: ' + v_link
-                else:
-                    # ...and create a link in the note...
-                    v_text = latex.escape_text(v_text[:v_pos_1]) + v_link + latex.escape_text(v_text[v_pos_4:])
-            else:
-                v_text = latex.escape_text(v_text)
-
-            # End each note with a paragraph break, so consecutive notes do not run together
-            if not v_text.endswith(r'\par '):
-                v_text = v_text + r' \par '
-
-            v_note_text = v_note_text + v_text
-#            vTagHandleList = v_note_data[6]
+            v_note_text = v_note_text + latex.format_media_note(v_note.get_text()) + r'\par '
 
         # Check on portrait vs landscape
         with Image.open(p_image_path, mode='r') as v_image:
