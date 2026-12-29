@@ -1,5 +1,7 @@
 # https://jeltef.github.io/PyLaTeX/current/index.html
 import logging
+import re
+from urllib.parse import urlsplit
 
 import pylatex as pl
 import pylatex.utils as pu
@@ -88,6 +90,41 @@ def escape_text(p_text: str) -> str:
     """
 
     return '\n'.join(pu.escape_latex(v_line) for v_line in p_text.split('\n'))
+
+
+def format_media_note(p_text: str) -> str:
+    """Show just the host of each source link and keep the rest of the note."""
+
+    v_parts = []
+    v_start = 0
+    for v_match in re.finditer(r'\bhttps?://[^\s<>"{}\\]+', p_text, re.IGNORECASE):
+        v_address = v_match.group()
+        # Preserve standalone addresses and explicit <links> verbatim.
+        v_enclosed = v_match.start() > 0 and p_text[v_match.start() - 1] == '<'
+        if not v_enclosed and v_address != p_text.strip():
+            v_address = v_address.rstrip('.,;:!?')
+            for v_open, v_close in [('(', ')'), ('[', ']')]:
+                if v_address.endswith(v_close) and v_address.count(v_close) > v_address.count(v_open):
+                    v_address = v_address[:-1]
+
+        try:
+            v_host = urlsplit(v_address).netloc.rsplit('@', 1)[-1]
+        except ValueError:
+            continue
+        if not v_host:
+            continue
+
+        v_parts.append(escape_text(p_text[v_start:v_match.start()]))
+        if v_match.start() == 0:
+            v_parts.append('Link to source: ')
+
+        # The link is also used inside a savebox, where % and # need escaping.
+        v_target = v_address.replace('%', r'\%').replace('#', r'\#')
+        v_parts.append(r'\href{' + v_target + r'}{\nolinkurl{' + v_host.replace('%', r'\%') + '}}')
+        v_start = v_match.start() + len(v_address)
+
+    v_parts.append(escape_text(p_text[v_start:]))
+    return ''.join(v_parts)
 
 
 def get_person_name_with_reference(p_given_names, p_surname, p_gramps_id):
