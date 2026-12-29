@@ -96,14 +96,19 @@ class DataModelTest(unittest.TestCase):
         self.assertEqual(v_street.__country_to_text__(), 'Nederland')
         self.assertEqual(self.get_place('P9003').__street_to_text__(), '')
 
-    def test_country_of_a_place(self):
-        self.assertEqual(self.get_place('P9004').get_country().__handle__, 'P9001')
+    def test_nearest_place_of_a_type(self):
+        v_street = self.get_place('P9004')
+        self.assertEqual(v_street.get_street().__handle__, 'P9004')
+        self.assertEqual(v_street.get_city().__handle__, 'P9003')
+        self.assertEqual(v_street.get_country().__handle__, 'P9001')
 
-    @unittest.expectedFailure
-    def test_city_of_a_street_in_a_village(self):
-        # Known bug: when no enclosing place has the wanted type, get_location() returns
-        # the outermost place instead of None, so get_city() answers with the country.
-        self.assertEqual(self.get_place('P9004').get_city().__handle__, 'P9003')
+    def test_place_can_be_its_own_city_or_country(self):
+        self.assertEqual(self.get_place('P9003').get_city().__handle__, 'P9003')
+        self.assertEqual(self.get_place('P9001').get_country().__handle__, 'P9001')
+
+    def test_no_place_of_the_wanted_type(self):
+        self.assertIsNone(self.get_place('P9002').get_city())
+        self.assertIsNone(self.get_place('P9003').get_street())
 
 
 if __name__ == '__main__':
