@@ -140,21 +140,19 @@ class Place:
 
     def get_location(self, p_place_type):
         """
-        Returns the location
+        Returns the nearest place of the given type: this place itself, or one of the places enclosing it
 
         @param: p_place_type: int. Code for type of place. Refer to hkGramps.
-        @return: v_place: hkPlace
+        @return: v_place: hkPlace, or None if there is no such place
         """
 
-        v_place = None
+        v_place = self
 
-        v_enclosed_by = self.__enclosed_by__
-        v_type = self.get_type()
+        while v_place.get_type() != p_place_type:
+            if not v_place.__enclosed_by__:
+                return None
 
-        while (v_type != p_place_type) and (len(v_enclosed_by) > 0):
-            v_place = Place(v_enclosed_by, self.__cursor__)
-            v_enclosed_by = v_place.__enclosed_by__
-            v_type = v_place.get_type()
+            v_place = Place(v_place.__enclosed_by__, self.__cursor__)
 
         return v_place
 
