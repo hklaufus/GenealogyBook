@@ -29,10 +29,10 @@ python -m unittest                      # everything
 python -m unittest tests.test_date      # one file
 ```
 
-- `tests/__init__.py` puts `source/` on the path, so tests import modules by bare name (`import person`).
+- `tests/__init__.py` puts `source/` on the path, so tests import modules by bare name (`import person`) and the chart as `from chart import geo`.
 - `tests/fake_gramps.py` builds an in-memory Gramps database with an invented family. Tests must never read `db/sqlite.db`, use the network or contain real data (see Privacy).
 - Tests marked `expectedFailure` document known bugs. Remove the marker when the bug is fixed.
-- Not covered: `person_chapter.py` and `gen_book.py`.
+- Not covered: `person_chapter.py`, `gen_book.py`, and the map drawing in `chart/` (`basemap.py`, `render.py`, `preview.py`, `cities.py`).
 
 ## Architecture
 
