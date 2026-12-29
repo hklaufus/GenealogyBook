@@ -95,6 +95,35 @@ class Date:
 
         return v_date
 
+    def has_day(self) -> bool:
+        """
+        Tells whether the day of the start date is known, or only its month or year
+
+        @return: bool
+        """
+
+        return self.__date_1__ is not None and self.__dateval__[0] != 0 and self.__dateval__[1] != 0
+
+    def __part_to_text__(self, p_offset: int, p_abbreviated: bool) -> str:
+        """
+        Creates the text for one date, leaving out the day and month when these are unknown.
+        This uses __dateval__, as __date_1__ and __date_2__ have unknown parts filled in.
+
+        @param p_offset: position in __dateval__; 0 for the start date, 4 for the end date
+        @param p_abbreviated:
+        @return: str
+        """
+
+        v_day, v_month, v_year = self.__dateval__[p_offset:p_offset + 3]
+
+        if v_month == 0:
+            return str(v_year)
+
+        v_month_string: str = calendar.month_abbr[v_month] if p_abbreviated else calendar.month_name[v_month]
+        v_month_string = language.translate(v_month_string.lower())
+
+        return ((str(v_day) + ' ') if v_day != 0 else '') + v_month_string + ' ' + str(v_year)
+
     def get_start_date_text(self, p_abbreviated: bool=True) -> str:
         """
         Returns the start date as text.
@@ -106,17 +135,7 @@ class Date:
         v_date_string: str = '-'
 
         if self.__date_1__ is not None:
-            v_day1 = self.__date_1__.day
-            v_month1 = self.__date_1__.month
-            v_year1 = self.__date_1__.year
-
-            v_month_string1 = calendar.month_name[v_month1]
-            if p_abbreviated:
-                v_month_string1 = calendar.month_abbr[v_month1]
-
-            v_month_string1 = language.translate(v_month_string1.lower())
-
-            v_date_string = ((str(v_day1) + ' ') if v_day1 != 0 else '') + v_month_string1 + ' ' + str(v_year1)
+            v_date_string = self.__part_to_text__(0, p_abbreviated)
 
         return v_date_string
 
@@ -132,39 +151,22 @@ class Date:
         v_date_string: str = '-'
 
         if self.__date_1__ is not None:
-            v_day_1: int = self.__date_1__.day
-            v_month_1: int = self.__date_1__.month
-            v_year_1: int = self.__date_1__.year
-
-            v_month_string_1: str = calendar.month_name[v_month_1]
-            if p_abbreviated:
-                v_month_string_1 = calendar.month_abbr[v_month_1]
-
-            v_month_string_1 = language.translate(v_month_string_1.lower())
+            v_string_1: str = self.__part_to_text__(0, p_abbreviated)
 
             if self.__date_2__ is not None:
-                v_day_2: int = self.__date_2__.day
-                v_month_2: int = self.__date_2__.month
-                v_year_2: int = self.__date_2__.year
-
-                v_month_string_2: str = calendar.month_name[v_month_2]
-                if p_abbreviated:
-                    v_month_string_2 = calendar.month_abbr[v_month_2]
-
-                v_month_string_2 = language.translate(v_month_string_2.lower())
+                v_string_2: str = self.__part_to_text__(4, p_abbreviated)
 
                 if self.__modifier__ == 4:
                     # Range
-                    v_date_string = language.translate('between') + ' ' + ((str(v_day_1) + ' ') if v_day_1 != 0 else '') + v_month_string_1 + ' ' + str(v_year_1) + ' ' + language.translate('and') + ' ' + ((str(v_day_2) + ' ') if v_day_2 != 0 else '') + v_month_string_2 + ' ' + str(v_year_2)
+                    v_date_string = language.translate('between') + ' ' + v_string_1 + ' ' + language.translate('and') + ' ' + v_string_2
                 elif self.__modifier__ == 5:
                     # Span
-                    v_date_string = language.translate('from') + ' ' + ((str(v_day_1) + ' ') if v_day_1 != 0 else '') + v_month_string_1 + ' ' + str(v_year_1) + ' ' + language.translate('until') + ' ' + ((str(v_day_2) + ' ') if v_day_2 != 0 else '') + v_month_string_2 + ' ' + str(v_year_2)
+                    v_date_string = language.translate('from') + ' ' + v_string_1 + ' ' + language.translate('until') + ' ' + v_string_2
+            elif self.__modifier__ in v_modifier_set:
+                # Before, after, about
+                v_date_string = language.translate(gramps_db.c_date_modifier_dict[self.__modifier__]) + ' ' + v_string_1
             else:
-                if self.__modifier__ in v_modifier_set:
-                    # Before, after, about
-                    v_date_string = language.translate(gramps_db.c_date_modifier_dict[self.__modifier__]) + ' ' + ((str(v_day_1) + ' ') if v_day_1 != 0 else '') + v_month_string_1 + ' ' + str(v_year_1)
-                else:
-                    v_date_string = ((str(v_day_1) + ' ') if v_day_1 != 0 else '') + v_month_string_1 + ' ' + str(v_year_1)
+                v_date_string = v_string_1
 
         return v_date_string
 
