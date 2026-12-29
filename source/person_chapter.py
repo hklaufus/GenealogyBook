@@ -241,9 +241,10 @@ class PersonChapter:
                         v_place = v_event.get_place()
 
                         if v_date is not None:
-                            # "op 2 maart 1850", but "in maart 1850" and "in 1850"
-                            v_key = "{0} was born on {1}" if v_date.has_day() or v_date.__modifier__ != gramps_db.c_date_modifier_none else "{0} was born in {1}"
-                            v_string = language.translate(v_key, self.__language__).format(pu.escape_latex(v_full_name), v_date.__date_to_text__(False))
+                            v_string = language.translate("{0} was born", self.__language__).format(pu.escape_latex(v_full_name))
+                            v_date_phrase = v_date.get_date_phrase(False)
+                            if len(v_date_phrase) > 0:
+                                v_string = v_string + ' ' + v_date_phrase
                             v_life_sketch = v_life_sketch + v_string
 
                             if v_place is not None:
@@ -259,7 +260,10 @@ class PersonChapter:
                             v_place = v_event.get_place()
 
                             if v_date is not None:
-                                v_string = language.translate("{0} was born about {1}", self.__language__).format(pu.escape_latex(v_full_name), v_date.__date_to_text__(False))
+                                v_string = language.translate("{0} was born", self.__language__).format(pu.escape_latex(v_full_name))
+                                v_date_phrase = v_date.get_date_phrase(False, p_approximate=True)
+                                if len(v_date_phrase) > 0:
+                                    v_string = v_string + ' ' + v_date_phrase
                                 v_life_sketch = v_life_sketch + v_string
 
                                 if v_place is not None:
@@ -384,9 +388,10 @@ class PersonChapter:
                         v_place = v_event.get_place()
 
                         if v_date is not None:
-                            # "op 2 maart 1850", but "in maart 1850" and "in 1850"
-                            v_key = "{0} died on {1}" if v_date.has_day() or v_date.__modifier__ != gramps_db.c_date_modifier_none else "{0} died in {1}"
-                            v_string = language.translate(v_key, self.__language__).format(v_he_she, v_date.__date_to_text__(False))
+                            v_string = language.translate("{0} died", self.__language__).format(v_he_she)
+                            v_date_phrase = v_date.get_date_phrase(False)
+                            if len(v_date_phrase) > 0:
+                                v_string = v_string + ' ' + v_date_phrase
                             v_life_sketch = v_life_sketch + v_string
 
                             if v_place is not None:
@@ -402,7 +407,10 @@ class PersonChapter:
                             v_place = v_event.get_place()
 
                             if v_date is not None:
-                                v_string = language.translate("{0} died about {1}", self.__language__).format(v_he_she, v_date.__date_to_text__(False))
+                                v_string = language.translate("{0} died", self.__language__).format(v_he_she)
+                                v_date_phrase = v_date.get_date_phrase(False, p_approximate=True)
+                                if len(v_date_phrase) > 0:
+                                    v_string = v_string + ' ' + v_date_phrase
                                 v_life_sketch = v_life_sketch + v_string
 
                                 if v_place is not None:
