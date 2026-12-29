@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Overview
 
-GenealogyBook reads a **Gramps 6.0.3** SQLite database and generates a LaTeX book (via PyLaTeX) describing the ancestors of one start person. There is no test suite, linter config, or dependency manifest.
+GenealogyBook reads a **Gramps 6.0.3** SQLite database and generates a LaTeX book (via PyLaTeX) describing the ancestors of one start person. There is no linter config or dependency manifest.
 
 ## Running
 
@@ -19,6 +19,20 @@ cd source && python main.py
 - Output: `book/<Filename>.tex` plus `book/chapters/Ahnentafel.tex`, `Part_<n>.tex`, and `<GrampsID>.tex` per person.
 - Compile the PDF from `book/` with `pdflatex MyBook.tex`. Run it twice so the `\personref`/`\pageref` cross-references resolve.
 - Python dependencies (installed system-wide; `.venv` is empty): `pylatex`, `matplotlib`, `cartopy`, `pandas`, `numpy`, `Pillow`.
+
+## Tests
+
+Run from the repository root, not from `source/`:
+
+```bash
+python -m unittest                      # everything
+python -m unittest tests.test_date      # one file
+```
+
+- `tests/__init__.py` puts `source/` on the path, so tests import modules by bare name (`import person`).
+- `tests/fake_gramps.py` builds an in-memory Gramps database with an invented family. Tests must never read `db/sqlite.db`, use the network or contain real data (see Privacy).
+- Tests marked `expectedFailure` document known bugs. Remove the marker when the bug is fixed.
+- Not covered: `person_chapter.py` and `gen_book.py`.
 
 ## Architecture
 
