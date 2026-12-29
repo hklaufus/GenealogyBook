@@ -95,15 +95,6 @@ class Date:
 
         return v_date
 
-    def has_day(self) -> bool:
-        """
-        Tells whether the day of the start date is known, or only its month or year
-
-        @return: bool
-        """
-
-        return self.__date_1__ is not None and self.__dateval__[0] != 0 and self.__dateval__[1] != 0
-
     def __part_to_text__(self, p_offset: int, p_abbreviated: bool) -> str:
         """
         Creates the text for one date, leaving out the day and month when these are unknown.
@@ -169,6 +160,37 @@ class Date:
                 v_date_string = v_string_1
 
         return v_date_string
+
+    def get_date_phrase(self, p_abbreviated: bool=True, p_approximate: bool=False) -> str:
+        """
+        Creates the date with its preposition for use in a sentence, e.g. "op 2 maart 1850", "in 1850" or "omstreeks 1850"
+
+        @param p_abbreviated:
+        @param p_approximate: True when the date itself is exact, but only approximates what the sentence describes
+        @return: str, empty when there is no date
+        """
+
+        v_date_string: str = self.__date_to_text__(p_abbreviated)
+
+        if v_date_string == '-':
+            return ''
+
+        if self.__date_2__ is not None:
+            # Starts with "between" or "from"
+            return v_date_string
+
+        if self.__modifier__ in {gramps_db.c_date_modifier_before, gramps_db.c_date_modifier_after, gramps_db.c_date_modifier_about}:
+            # Starts with a capital, as it is also used on its own
+            return v_date_string[0].lower() + v_date_string[1:]
+
+        if p_approximate:
+            v_key = 'around {0}'
+        elif (self.__dateval__[0] != 0) and (self.__dateval__[1] != 0):
+            v_key = 'on {0}'
+        else:
+            v_key = 'in {0}'
+
+        return language.translate(v_key).format(v_date_string)
 
     def __log__(self):
         print("*** Start Date Log ***")

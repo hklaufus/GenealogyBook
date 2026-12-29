@@ -65,10 +65,27 @@ class DateTest(unittest.TestCase):
     def test_first_of_january_is_still_printed_when_known(self):
         self.assertEqual(date.Date(make_date(1, 1, 1850)).__date_to_text__(False), '1 January 1850')
 
-    def test_has_day(self):
-        self.assertTrue(date.Date(make_date(1, 1, 1850)).has_day())
-        for v_date in (make_date(0, 1, 1850), make_date(0, 0, 1850), make_date(), None):
-            self.assertFalse(date.Date(v_date).has_day())
+    def test_phrase_for_use_in_a_sentence(self):
+        language.set_language('nl')
+        v_about = gramps_db.c_date_modifier_about
+        for v_date, v_text in ((make_date(2, 3, 1850), 'op 2 maart 1850'),
+                               (make_date(0, 3, 1850), 'in maart 1850'),
+                               (make_date(0, 0, 1850), 'in 1850'),
+                               (make_date(0, 0, 1850, p_modifier=v_about), 'omstreeks 1850'),
+                               (make_date(2, 3, 1850, p_modifier=gramps_db.c_date_modifier_after), 'na 2 maart 1850'),
+                               (make_date(0, 0, 1850, (0, 0, 1852), gramps_db.c_date_modifier_range),
+                                'tussen 1850 en 1852'),
+                               (make_date(), ''),
+                               (None, '')):
+            with self.subTest(v_text):
+                self.assertEqual(date.Date(v_date).get_date_phrase(False), v_text)
+
+    def test_phrase_for_an_approximate_date(self):
+        # A baptism date says roughly when someone was born
+        language.set_language('nl')
+        self.assertEqual(date.Date(make_date(2, 3, 1850)).get_date_phrase(False, True), 'omtrent 2 maart 1850')
+        v_date = date.Date(make_date(0, 0, 1850, p_modifier=gramps_db.c_date_modifier_before))
+        self.assertEqual(v_date.get_date_phrase(False, True), 'voor 1850')
 
 
 if __name__ == '__main__':

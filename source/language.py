@@ -80,9 +80,9 @@ gStrings['she'] = {'en': "She", 'nl': "Zij"}
 gStrings['his'] = {'en': "His", 'nl': "Zijn"}
 gStrings['her'] = {'en': "Her", 'nl': "Haar"}
 
-gStrings['{0} was born on {1}'] = {'en': "{0} was born on {1}", 'nl': "{0} is geboren op {1}"}
-gStrings['{0} was born in {1}'] = {'en': "{0} was born in {1}", 'nl': "{0} is geboren in {1}"}
-gStrings['{0} was born about {1}'] = {'en': "{0} was born about {1}", 'nl': "{0} is geboren omtrent {1}"}
+gStrings['{0} was born'] = {'en': "{0} was born", 'nl': "{0} is geboren"}
+gStrings['on {0}'] = {'en': "on {0}", 'nl': "op {0}"}
+gStrings['around {0}'] = {'en': "about {0}", 'nl': "omtrent {0}"}
 gStrings['in {0}'] = {'en': "in {0}", 'nl': "in {0}"}
 
 gStrings['{0} call name was {1}.'] = {'en': "{0} call name was {1}.", 'nl': "{0} roepnaam was {1}."}
@@ -110,10 +110,8 @@ gStrings['furthermore, {0} had {1} sons:'] = {'en': "furthermore, {0} had {1} so
 gStrings['{0} was {1} of'] = {'en': "{0} was {1} of", 'nl': "{0} was {1} van"}
 gStrings['furthermore, {0} was {1} of'] = {'en': "furthermore, {0} was {1} of", 'nl': "daarnaast was {0} {1} van"}
 # gStrings['{0} children:'] = {'en': "{0} children:", 'nl': "{0} kinderen:"}
-gStrings['{0} died on {1}'] = {'en': "{0} died on {1}", 'nl': "{0} is gestorven op {1}"}
-gStrings['{0} died in {1}'] = {'en': "{0} died in {1}", 'nl': "{0} is gestorven in {1}"}
+gStrings['{0} died'] = {'en': "{0} died", 'nl': "{0} is gestorven"}
 gStrings['in {0}.'] = {'en': "in {0}.", 'nl': "in {0}."}
-gStrings['{0} died about {1}'] = {'en': "{0} died about {1}", 'nl': "{0} is gestorven omtrent {1}"}
 gStrings['and was buried in {0}.'] = {'en': "and was buried in {0}.", 'nl': "en is begraven in {0}."}
 
 # Months
