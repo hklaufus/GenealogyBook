@@ -52,11 +52,23 @@ class DateTest(unittest.TestCase):
         v_span = date.Date(make_date(1, 3, 1850, (5, 3, 1850), gramps_db.c_date_modifier_span))
         self.assertEqual(v_span.__date_to_text__(False), 'from 1 March 1850 until 5 March 1850')
 
-    @unittest.expectedFailure
     def test_unknown_parts_are_left_out_of_the_text(self):
-        # Known bug: a date known only to the year is printed as "1 January 1850", because
-        # Date fills in the missing day and month before the text is made.
-        self.assertEqual(date.Date(make_date(0, 0, 1850)).__date_to_text__(False), '1850')
+        for v_date, v_text in ((make_date(0, 0, 1850), '1850'),
+                               (make_date(0, 3, 1850), 'March 1850'),
+                               (make_date(0, 0, 1850, p_modifier=gramps_db.c_date_modifier_about), 'About 1850'),
+                               (make_date(0, 0, 1850, (0, 3, 1851), gramps_db.c_date_modifier_range),
+                                'between 1850 and March 1851')):
+            with self.subTest(v_text):
+                self.assertEqual(date.Date(v_date).__date_to_text__(False), v_text)
+        self.assertEqual(date.Date(make_date(0, 0, 1850)).get_start_date_text(), '1850')
+
+    def test_first_of_january_is_still_printed_when_known(self):
+        self.assertEqual(date.Date(make_date(1, 1, 1850)).__date_to_text__(False), '1 January 1850')
+
+    def test_has_day(self):
+        self.assertTrue(date.Date(make_date(1, 1, 1850)).has_day())
+        for v_date in (make_date(0, 1, 1850), make_date(0, 0, 1850), make_date(), None):
+            self.assertFalse(date.Date(v_date).has_day())
 
 
 if __name__ == '__main__':
