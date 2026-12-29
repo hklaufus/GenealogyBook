@@ -38,6 +38,14 @@ cd source && python main.py
 
 **Excluded persons:** IDs in `<Exclude>` are not regenerated, which protects manually edited chapter files; they are still `\include`d in the main document.
 
+## Privacy
+
+**Real personal or private information must never be part of this repository.** The repository is public, and this covers everything that is committed: code, comments, docstrings, documentation, tests, fixtures, file names and commit messages.
+
+- Never commit real names, dates, addresses, family places, Gramps IDs, notes, photos or statistics about identifiable people taken from the Gramps database, nor the database itself or generated output (`db/`, `book/`, `config/`, `individuals/`).
+- Clearly fake names, dates, places and IDs are fine for tests and examples, e.g. "Jan Voorbeeld", `I9999`.
+- Check the diff and the commit message before every commit. If something private was committed, remove it from the history before pushing; deleting it in a later commit is not enough.
+
 ## Conventions
 
 - Hungarian-style prefixes: `p_` for parameters, `v_` for local variables, `c_` for constants. Class attributes use `__name__` dunder style.
